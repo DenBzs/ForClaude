@@ -1,11 +1,12 @@
 // 드림 스케줄 — 드림랜드 확장
 // 달력(날짜 일정 · 기념일) · 주간 일정 한 번에 관리 · 캐릭터 시간대 · 대화에 알려 주기 · 상태 반영 · AI로 짜기
+// 1.7.4: 주간 탭을 폰 시간으로 — 드림랜드 일정표와 같은 한 장 (고치는 것도 그 숫자 그대로, 상태 반영한 날짜 일정도 같이 보임). '드림랜드에서 보이는 대로' 보기는 뺐다
 // 1.7.3: 드림랜드에 쓸 때 '내 시간대' 대신 늘 폰 시간 기준 (드림랜드는 폰 시계로 읽는다) · 주간 탭 '드림랜드에서 보이는 대로' · 세계마다 '시간은 폰 시계로 (도시는 이름만)'
 // 1.7.0: 드림 월드 기억 — 그날 달력 일정(기념일 · 특별한 날 포함)을 드림 월드 하루 정리에 같이 넘긴다 (dayFeed, 추가 호출 없음). 주간 시간표는 넘기지 않는다
 // 1.7.2: 저장 실패를 알림으로
 // 1.7.1: 옆으로 넘기는 줄 위에서 세로로 스크롤하면 멈추던 것 — 그 줄에 overflow-y: hidden
 export const manifest = {
-  id: 'dream-schedule', name: '드림 스케줄', version: '1.7.3', author: 'Z',
+  id: 'dream-schedule', name: '드림 스케줄', version: '1.7.4', author: 'Z',
   description: '캐릭터들의 달력. 날짜 일정 · 기념일 · 여러 캐릭터가 함께하는 일정, 주간 일정 한 번에 관리, 사는 곳 시간대와 시차, 대화에 알려 주기와 상태 반영, AI로 한 달 · 한 주 짜기.',
 };
 
@@ -429,7 +430,7 @@ Reply with ONLY one JSON object:
   };
 
   // ───────── 화면 ─────────
-  const ui = { tab: 'cal', ym: '', day: '', weekIds: [], weekDay: 0, weekLocal: true, weekDL: false };
+  const ui = { tab: 'cal', ym: '', day: '', weekIds: [], weekDay: 0, weekLocal: true, weekBase: false };
   let root = null;
   const PAGE_IC = 'skipFwd', PAGE_D = 'M18 5v14M5 5l9 7-9 7z';
   const paint = () => { if (!root || !D) return; const sc = root.querySelector('.ds-body')?.scrollTop || 0; root.replaceChildren(view()); const b = root.querySelector('.ds-body'); if (b) b.scrollTop = sc; };
@@ -540,38 +541,43 @@ Reply with ONLY one JSON object:
   const weekView = () => {
     const ms = members(); if (!ui.weekIds.length) ui.weekIds = ms.slice(0, 5);
     const ids = ui.weekIds.filter(id => ms.includes(id)), di = ui.weekDay;
+    // 주간 탭은 폰 시간 (= 드림랜드 일정표). 저장은 캐릭터 현지 시간 그대로라 고친 뒤 되돌려 담는다
+    const pw = id => shiftWeek(weekOf(id), dlDelta(id));
+    const putPw = (id, P) => { D.week[id] = shiftWeek(P, -dlDelta(id)); save(); syncAll(); paint(); };
+    const clockName = pc() ? '폰 시계' : `폰 시간(${zoneName(phoneTz())})`;
     const editBlock = (id, bi) => {
-      const w = weekOf(id).map(d => d.map(b => ({ ...b }))), day = w[di], blk = bi >= 0 ? { ...day[bi] } : { from: 9 * 60, to: 10 * 60, status: 'online', activity: '' };
+      const P = pw(id), day = P[di], blk = bi >= 0 ? { ...day[bi] } : { from: 9 * 60, to: 10 * 60, status: 'online', activity: '' }, dl = dlDelta(id);
       const f = h('div.ds-form',
         field('하는 일', h('input.ds-in', { value: blk.activity, placeholder: '예: 방송 준비', oninput: ev => { blk.activity = ev.target.value; } })),
         h('div.ds-row2', field('시작', h('input.ds-in', { type: 'time', value: hm(blk.from), onchange: ev => { blk.from = toMin(ev.target.value) ?? blk.from; } })), field('끝', h('input.ds-in', { type: 'time', value: blk.to >= 1440 ? '23:59' : hm(blk.to), onchange: ev => { const v = toMin(ev.target.value); blk.to = v === 1439 ? 1440 : v ?? blk.to; } }))),
         field('상태', sel(blk.status, Object.entries(STATUS), v => { blk.status = v; })),
-        h('p.ds-hint', `${nameOf(id)}의 현지(${placeOf(id)}) 시간이에요. 자정을 넘기면 다음 요일에 따로 넣어 주세요.`));
+        h('p.ds-hint', `${clockName}이에요 — 드림랜드 일정표와 같은 시간.${dl ? ` ${nameOf(id)}의 현지(${placeOf(id)})와는 ${Math.abs(dl / 60)}시간 차이예요.` : ''} 자정을 넘기면 다음 요일에 따로 넣어 주세요.`));
       api.modal({ title: `${nameOf(id)} · ${DOW[di]}요일`, body: f, actions: [
-        ...(bi >= 0 ? [{ label: '지우기', cls: 'danger', onclick: () => { day.splice(bi, 1); D.week[id] = w; save(); syncAll(); paint(); } }] : []),
+        ...(bi >= 0 ? [{ label: '지우기', cls: 'danger', onclick: () => { day.splice(bi, 1); putPw(id, P); } }] : []),
         { label: '취소' },
-        { label: '저장', cls: 'primary', onclick: () => { if (blk.to <= blk.from) { api.toast('끝 시간이 시작보다 늦어야 해요', 'err'); return false; } if (bi >= 0) day.splice(bi, 1); w[di] = carve(day, blk.from, blk.to, blk); D.week[id] = w; save(); syncAll(); paint(); } }] });
+        { label: '저장', cls: 'primary', onclick: () => { if (blk.to <= blk.from) { api.toast('끝 시간이 시작보다 늦어야 해요', 'err'); return false; } if (bi >= 0) day.splice(bi, 1); P[di] = carve(day, blk.from, blk.to, blk); putPw(id, P); } }] });
     };
-    const copyDay = (id, at) => api.menu(at, DOW.map((d, j) => j === di ? null : { label: `${d}요일에 똑같이`, onclick: () => { const w = weekOf(id).map(x => x.map(b => ({ ...b }))); w[j] = w[di].map(b => ({ ...b })); D.week[id] = w; save(); syncAll(); paint(); } }).filter(Boolean));
+    const copyDay = (id, at) => api.menu(at, DOW.map((d, j) => j === di ? null : { label: `${d}요일에 똑같이`, onclick: () => { const P = pw(id); P[j] = P[di].map(b => ({ ...b })); putPw(id, P); } }).filter(Boolean));
+    const anyOv = ids.some(id => cfgOf(id)?.overlay);
     return h('div.ds-col',
       h('div.ds-filter', ms.map(id => chip(ids.includes(id), [dot(id), ' ', nameOf(id)], () => { ui.weekIds = ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id]; paint(); }))),
       h('div.ds-days', DOW.map((d, j) => chip(j === di, d, () => { ui.weekDay = j; paint(); }))),
-      h('label.ds-tog.ds-small', h('input', { type: 'checkbox', checked: ui.weekDL, onchange: ev => { ui.weekDL = ev.target.checked; paint(); } }), h('span', '드림랜드에서 보이는 대로 보기', h('small', `폰 시간(${zoneName(phoneTz())}) 기준 · 날짜 일정 반영 포함. 보기만 하고, 고치려면 꺼 주세요`))),
-      !ui.weekDL && h('label.ds-tog.ds-small', h('input', { type: 'checkbox', checked: !ui.weekLocal, onchange: ev => { ui.weekLocal = !ev.target.checked; paint(); } }), h('span', '내 시간도 같이 보기')),
+      h('label.ds-tog.ds-small', h('input', { type: 'checkbox', checked: !ui.weekLocal, onchange: ev => { ui.weekLocal = !ev.target.checked; paint(); } }), h('span', '캐릭터 현지 시각도 같이 보기')),
+      anyOv && h('label.ds-tog.ds-small', h('input', { type: 'checkbox', checked: ui.weekBase, onchange: ev => { ui.weekBase = ev.target.checked; paint(); } }), h('span', '날짜 일정 빼고 보기', h('small', '상태 반영으로 이번 주에 끼워 넣은 날짜 일정을 숨기고 반복 일정만 봐요'))),
       ids.length ? ids.map(id => {
-        if (ui.weekDL) { const dday = dlDays(id)[di] || [];
-          return h('div.ds-card.ds-wk', h('div.ds-wkh', dot(id, 10), h('b', nameOf(id)), h('small', `드림랜드 · 폰 시간${cfgOf(id)?.overlay ? ' · 상태 반영' : ''}`)),
-            dday.length ? h('div.ds-blocks', dday.map(b => h('div.ds-blk.ds-st-' + b.status, h('span.ds-bt', `${hm(b.from)}–${b.to >= 1440 ? '24:00' : hm(b.to)}`), h('span.ds-ba', b.activity || STATUS[b.status]), h('small.ds-bs', STATUS[b.status])))) : h('p.ds-hint', '비어 있어요.')); }
-        const day = weekOf(id)[di] || [], dm = delta(id), from = D.week[id] ? '' : '드림랜드 일정에서 불러옴';
-        return h('div.ds-card.ds-wk', h('div.ds-wkh', dot(id, 10), h('b', nameOf(id)), h('small', `${placeOf(id)}${dm ? ` · 나와 ${dm > 0 ? '-' : '+'}${Math.abs(dm / 60)}시간` : ''}`), h('span.ds-sp'),
+        const P = pw(id), base = P[di] || [], dl = dlDelta(id), from = D.week[id] ? '' : '드림랜드 일정에서 불러옴';
+        const day = cfgOf(id)?.overlay && !ui.weekBase ? overlay(id, P)[di] || [] : base;
+        const baseIx = b => base.findIndex(x => x.from <= b.from && b.to <= x.to && x.activity === b.activity && x.status === b.status);
+        return h('div.ds-card.ds-wk', h('div.ds-wkh', dot(id, 10), h('b', nameOf(id)), h('small', `${placeOf(id)}${dl ? ` · 현지와 ${Math.abs(dl / 60)}시간 차이` : ''}`), h('span.ds-sp'),
             h('button.ds-ib', { type: 'button', title: '다른 요일로 복사', onclick: ev => copyDay(id, ev.currentTarget) }, icon('copy', 16)), h('button.ds-ib', { type: 'button', title: '블록 추가', onclick: () => editBlock(id, -1) }, icon('plus', 16))),
           from && h('p.ds-hint', from),
-          day.length ? h('div.ds-blocks', day.map((b, bi) => h('button.ds-blk.ds-st-' + b.status, { type: 'button', onclick: () => editBlock(id, bi) },
-            h('span.ds-bt', `${hm(b.from)}–${b.to >= 1440 ? '24:00' : hm(b.to)}`), h('span.ds-ba', b.activity || STATUS[b.status]),
-            !ui.weekLocal && dm ? h('small.ds-bm', `내 ${hm(b.from + dm)}`) : h('small.ds-bs', STATUS[b.status])))) : h('p.ds-hint', '비어 있어요.'));
+          day.length ? h('div.ds-blocks', day.map(b => { const bi = baseIx(b), ev = bi < 0;
+            return h('button.ds-blk.ds-st-' + b.status, { type: 'button', onclick: () => ev ? api.toast('날짜 일정이에요. 달력에서 고쳐 주세요') : editBlock(id, bi) },
+              h('span.ds-bt', `${hm(b.from)}–${b.to >= 1440 ? '24:00' : hm(b.to)}`), h('span.ds-ba', b.activity || STATUS[b.status]),
+              ev ? h('small.ds-bs', '날짜 일정') : !ui.weekLocal && dl ? h('small.ds-bm', `현지 ${hm(b.from - dl)}`) : h('small.ds-bs', STATUS[b.status])); })) : h('p.ds-hint', '비어 있어요.'));
       }) : h('div.ds-card', h('p.ds-hint', '위에서 캐릭터를 골라 주세요.')),
       h('div.ds-actions', h('button.ds-btn.ds-ai', { type: 'button', onclick: () => weekAI(ids) }, icon('sparkle', 15), ids.length > 1 ? `${ids.length}명 주간 일정 같이 짜기` : '주간 일정 AI로 짜기')),
-      h('p.ds-hint.ds-c', '여기서 고친 주간 일정은 드림랜드 캐릭터 일정에 바로 들어가요(내 시간으로 옮겨서).'));
+      h('p.ds-hint.ds-c', `${clockName} 기준이에요. 드림랜드 캐릭터 일정표와 같은 표라, 여기서 고치면 그대로 들어가요.`));
   };
 
   // AI 창들
@@ -614,7 +620,7 @@ Reply with ONLY one JSON object:
       b.close();
       let cur = ids[0], dd = ui.weekDay; const body = h('div.ds-wrap');
       const draw = () => body.replaceChildren(h('div.ds-filter', ids.map(id => chip(id === cur, [dot(id), ' ', nameOf(id)], () => { cur = id; draw(); }))), h('div.ds-days', DOW.map((d, j) => chip(j === dd, d, () => { dd = j; draw(); }))),
-        h('div.ds-blocks', (res[cur][dd] || []).map(b2 => h('div.ds-blk.ds-st-' + b2.status, h('span.ds-bt', `${hm(b2.from)}–${b2.to >= 1440 ? '24:00' : hm(b2.to)}`), h('span.ds-ba', b2.activity), h('small.ds-bs', STATUS[b2.status])))));
+        h('div.ds-blocks', (shiftWeek(res[cur], dlDelta(cur))[dd] || []).map(b2 => h('div.ds-blk.ds-st-' + b2.status, h('span.ds-bt', `${hm(b2.from)}–${b2.to >= 1440 ? '24:00' : hm(b2.to)}`), h('span.ds-ba', b2.activity), h('small.ds-bs', STATUS[b2.status])))));
       draw();
       api.modal({ title: 'AI가 짠 주간 일정', body, actions: [{ label: '버리기' }, { label: '넣기', cls: 'primary', onclick: () => { for (const id of ids) D.week[id] = res[id]; save(); syncAll(); paint(); api.toast('주간 일정을 넣었어요. 주간 탭에서 고칠 수 있어요'); } }] });
     });
