@@ -1,12 +1,13 @@
 // 드림 스케줄 — 드림랜드 확장
 // 달력(날짜 일정 · 기념일) · 주간 일정 한 번에 관리 · 캐릭터 시간대 · 대화에 알려 주기 · 상태 반영 · AI로 짜기
+// 1.7.5: 시차 없는 캐릭터의 빈 주간에 블록 추가 · 복사하면 나던 오류 · 「일정 가져오기」를 ×로 닫으면 다시 안 뜨던 것 · 채팅 서랍에서 다른 세계 일정을 고치면 엉뚱한 세계에 들어가던 것 · 주간 탭 캐릭터 전부 해제 · 확장을 끄면 드림 월드 등록도 뺀다 · 날짜를 끝나는 날 뒤로 옮기면 끝나는 날 비우기
 // 1.7.4: 주간 탭을 폰 시간으로 — 드림랜드 일정표와 같은 한 장 (고치는 것도 그 숫자 그대로, 상태 반영한 날짜 일정도 같이 보임). '드림랜드에서 보이는 대로' 보기는 뺐다
 // 1.7.3: 드림랜드에 쓸 때 '내 시간대' 대신 늘 폰 시간 기준 (드림랜드는 폰 시계로 읽는다) · 주간 탭 '드림랜드에서 보이는 대로' · 세계마다 '시간은 폰 시계로 (도시는 이름만)'
 // 1.7.0: 드림 월드 기억 — 그날 달력 일정(기념일 · 특별한 날 포함)을 드림 월드 하루 정리에 같이 넘긴다 (dayFeed, 추가 호출 없음). 주간 시간표는 넘기지 않는다
 // 1.7.2: 저장 실패를 알림으로
 // 1.7.1: 옆으로 넘기는 줄 위에서 세로로 스크롤하면 멈추던 것 — 그 줄에 overflow-y: hidden
 export const manifest = {
-  id: 'dream-schedule', name: '드림 스케줄', version: '1.7.4', author: 'Z',
+  id: 'dream-schedule', name: '드림 스케줄', version: '1.7.5', author: 'Z',
   description: '캐릭터들의 달력. 날짜 일정 · 기념일 · 여러 캐릭터가 함께하는 일정, 주간 일정 한 번에 관리, 사는 곳 시간대와 시차, 대화에 알려 주기와 상태 반영, AI로 한 달 · 한 주 짜기.',
 };
 
@@ -167,7 +168,7 @@ export function activate(api) {
     return out;
   };
   const shiftWeek = (days, dm) => {
-    if (!dm) return (days || []).map(d => cleanDay((d || []).map(b => ({ ...b }))));
+    if (!dm) return Array.from({ length: 7 }, (_, i) => cleanDay(((days || [])[i] || []).map(b => ({ ...b }))));
     const out = Array.from({ length: 7 }, () => []), W = 10080;
     (days || []).forEach((d, i) => (d || []).forEach(b => {
       let f = i * 1440 + b.from + dm, t = i * 1440 + b.to + dm; f = ((f % W) + W) % W; t = f + (b.to - b.from);
@@ -430,7 +431,7 @@ Reply with ONLY one JSON object:
   };
 
   // ───────── 화면 ─────────
-  const ui = { tab: 'cal', ym: '', day: '', weekIds: [], weekDay: 0, weekLocal: true, weekBase: false };
+  const ui = { tab: 'cal', ym: '', day: '', weekIds: null, weekDay: 0, weekLocal: true, weekBase: false };
   let root = null;
   const PAGE_IC = 'skipFwd', PAGE_D = 'M18 5v14M5 5l9 7-9 7z';
   const paint = () => { if (!root || !D) return; const sc = root.querySelector('.ds-body')?.scrollTop || 0; root.replaceChildren(view()); const b = root.querySelector('.ds-body'); if (b) b.scrollTop = sc; };
@@ -453,7 +454,7 @@ Reply with ONLY one JSON object:
         h('div.ds-chips', chip(e.kind === 'event', '일정', () => { e.kind = 'event'; draw(); }), chip(e.kind === 'anniv', [icon('cake', 14), ' 기념일'], () => { e.kind = 'anniv'; if (e.repeat === 'none') e.repeat = 'yearly'; e.allDay = true; draw(); })),
         field('제목', h('input.ds-in', { value: e.title, placeholder: e.kind === 'anniv' ? '예: Kyra 생일, 데뷔일' : '예: 합방, 부산 여행', oninput: ev => { e.title = ev.target.value; } })),
         field('누구', h('div.ds-chips', [...members(), 'me'].map(id => chip(e.who.includes(id), [dot(id), ' ', nameOf(id)], () => { e.who = e.who.includes(id) ? e.who.filter(x => x !== id) : [...e.who, id]; draw(); })))),
-        h('div.ds-row2', field(e.kind === 'anniv' ? '처음 날짜' : '날짜', h('input.ds-in', { type: 'date', value: e.date, onchange: ev => { e.date = ev.target.value || e.date; draw(); } })),
+        h('div.ds-row2', field(e.kind === 'anniv' ? '처음 날짜' : '날짜', h('input.ds-in', { type: 'date', value: e.date, onchange: ev => { e.date = ev.target.value || e.date; if (e.end && e.end <= e.date) e.end = ''; draw(); } })),
           e.kind === 'event' && field('끝나는 날 (여러 날이면)', h('input.ds-in', { type: 'date', value: e.end, min: e.date, onchange: ev => { e.end = ev.target.value > e.date ? ev.target.value : ''; } }))),
         e.kind === 'event' && h('label.ds-tog', h('input', { type: 'checkbox', checked: e.allDay, onchange: ev => { e.allDay = ev.target.checked; draw(); } }), h('span', '하루 종일')),
         e.kind === 'event' && !e.allDay && h('div.ds-row2', field('시작', h('input.ds-in', { type: 'time', value: e.from, onchange: ev => { e.from = ev.target.value; } })), field('끝', h('input.ds-in', { type: 'time', value: e.to, onchange: ev => { e.to = ev.target.value; } }))),
@@ -518,12 +519,12 @@ Reply with ONLY one JSON object:
         dayList.length ? h('div.ds-list', dayList.map(i => instRow(i, tz))) : h('p.ds-hint', members().length ? '이 날은 일정이 없어요.' : '설정에서 캐릭터를 먼저 넣어 주세요.')),
       h('div.ds-actions', h('button.ds-btn.ds-ai', { type: 'button', onclick: () => monthAI('new') }, icon('sparkle', 15), `${m}월 새로 짜기`), h('button.ds-btn.ds-ai', { type: 'button', onclick: () => monthAI('add') }, icon('plus', 15), '더 짜기')));
   };
-  const instRow = (i, tz) => {
+  const instRow = (i, tz, onEdit = () => editEvent(D.events.find(x => x.id === i.e.id))) => {
     const tzE = evTz(i.e);
     const time = i.allDay ? (i.endKey > i.key ? `${md(i.key)}~${md(i.endKey)}` : '하루 종일') : `${hm(i.from)}–${hm(i.to)}`;
     const alt = !i.allDay && tzE !== tz ? `${zoneName(tzE)} ${hm(parts(i.start, tzE).min)}` : '';
     const an = i.e.kind === 'anniv';
-    return h('button.ds-ev' + (an ? '.ds-anniv' : ''), { type: 'button', style: an ? { '--an': colorOf(i.e.who[0]) } : {}, onclick: () => editEvent(D.events.find(x => x.id === i.e.id)) },
+    return h('button.ds-ev' + (an ? '.ds-anniv' : ''), { type: 'button', style: an ? { '--an': colorOf(i.e.who[0]) } : {}, onclick: onEdit },
       an ? h('span.ds-evic', icon(isBday(i.e) ? 'cake' : 'heart', 18)) : h('span.ds-evbar', { style: { background: colorOf(i.e.who[0]) } }),
       h('span.ds-evt', h('b', U(instLabel(i))), h('small', U([time, alt, i.e.repeat !== 'none' && { weekly: '매주', monthly: '매달', yearly: '매년' }[i.e.repeat], i.e.kind === 'event' && STATUS[i.e.status]].filter(Boolean).join(' · ')))),
       h('span.ds-who', i.e.who.map(w => dot(w, 9))));
@@ -539,7 +540,7 @@ Reply with ONLY one JSON object:
 
   // ── 주간 탭
   const weekView = () => {
-    const ms = members(); if (!ui.weekIds.length) ui.weekIds = ms.slice(0, 5);
+    const ms = members(); if (!ui.weekIds) ui.weekIds = ms.slice(0, 5);
     const ids = ui.weekIds.filter(id => ms.includes(id)), di = ui.weekDay;
     // 주간 탭은 폰 시간 (= 드림랜드 일정표). 저장은 캐릭터 현지 시간 그대로라 고친 뒤 되돌려 담는다
     const pw = id => shiftWeek(weekOf(id), dlDelta(id));
@@ -681,7 +682,7 @@ Reply with ONLY one JSON object:
     if (!W[id]) return; if (genLock && id === DID) throw new Error('busy');
     WL.list = WL.list.filter(x => x.id !== id); delete W[id]; pend.delete(id); stSet(wKey(id), null);
     for (const k of Object.keys(WL.hub || {})) if (WL.hub[k] === id) delete WL.hub[k];
-    if (DID === id) { if (!WL.list.length) WL.list.push({ id: 'w' + uid(), name: '기본 세계' }); const next = WL.list[0].id; W[next] ||= fresh(); WL.cur = next; DID = next; D = W[next]; ui.tab = 'cal'; ui.weekIds = []; }
+    if (DID === id) { if (!WL.list.length) WL.list.push({ id: 'w' + uid(), name: '기본 세계' }); const next = WL.list[0].id; W[next] ||= fresh(); WL.cur = next; DID = next; D = W[next]; ui.tab = 'cal'; ui.weekIds = null; }
     saveWL(); paint();
   };
   // 드림 월드 세계에 붙은 스케줄 세계 (없으면 새로 만들고 그 세계 캐릭터를 넣는다)
@@ -691,7 +692,7 @@ Reply with ONLY one JSON object:
     if (!WL.list.some(x => x.id === s)) WL.list.push({ id: s, name: w.name });
     (WL.hub ||= {})[w.id] = s; saveWL(); return s;
   };
-  let hubReg = false, offNote = false;
+  let hubReg = false, hubUnreg = null, offNote = false;
   // 드림 월드와 맞춘다: 처음 한 번 스케줄 세계를 옮기고, 지운 세계 처리를 맡기고, 지금 세계를 따라간다. 드림 월드가 있으면 true
   const hubSync = async () => {
     const H = hub(); if (!H) return false;
@@ -700,7 +701,7 @@ Reply with ONLY one JSON object:
       const ids = H.adopt(WL.list.map(x => inWorld(x.id, () => ({ name: x.name, setting: D.cfg.world || '', personaId: api.data.settings?.activePersona || '', charIds: members() }))));
       WL.hub = {}; ids.forEach((hid, i) => { if (hid && !WL.hub[hid]) WL.hub[hid] = WL.list[i].id; }); WL.hubDone = true; saveWL();
     }
-    if (!hubReg) { hubReg = true; H.register({ id: 'dream-schedule', name: '스케줄 (일정 · 캐릭터)', backup: BK, restore: RS, dayFeed, count: hid => { const w = W[WL.hub?.[hid]]; return w ? w.events.length + Object.keys(w.chars).length : 0; }, remove: hid => { const s = WL.hub?.[hid]; if (s) dropWorld(s); } }); }
+    if (!hubReg) { hubReg = true; const un = H.register({ id: 'dream-schedule', name: '스케줄 (일정 · 캐릭터)', backup: BK, restore: RS, dayFeed, count: hid => { const w = W[WL.hub?.[hid]]; return w ? w.events.length + Object.keys(w.chars).length : 0; }, remove: hid => { const s = WL.hub?.[hid]; if (s) dropWorld(s); } }); hubUnreg = typeof un === 'function' ? un : null; }
     const cur = H.current(); if (cur) { const s = ensure(cur); if (s !== DID && !genLock) switchWorld(s); }
     return true;
   };
@@ -727,7 +728,7 @@ Reply with ONLY one JSON object:
         const fs = found.filter(f => f.src === src), S = W[src], from = H.get(fs[0].hid)?.name || WL.list.find(x => x.id === src)?.name || '다른 세계';
         const n = new Set(fs.flatMap(f => f.evs.map(e => e.id))).size, names = fs.map(f => charById(f.id)?.name).join(', ');
         const ans = await new Promise(res => api.modal({ title: '일정 가져오기', body: h('p.ds-hint', `「${from}」에 ${names}님의 ${[n ? `일정 ${n}개` : '', fs.some(f => f.wk) ? '주간 시간표' : ''].filter(Boolean).join(' · ')}가 남아 있어요. 「${cur.name}」(으)로 가져올까요?\n다른 캐릭터와 같이 잡힌 일정은 양쪽에 남겨요.`),
-          actions: [{ label: '나중에', onclick: () => res('later') }, { label: '안 가져오기', onclick: () => res('no') }, { label: '가져오기', cls: 'primary', onclick: () => res('yes') }] }));
+          actions: [{ label: '나중에', onclick: () => res('later') }, { label: '안 가져오기', onclick: () => res('no') }, { label: '가져오기', cls: 'primary', onclick: () => res('yes') }], onClose: () => res('later') }));
         if (ans === 'later') continue;
         T.moveAsked ||= {}; for (const f of fs) T.moveAsked[src + '|' + f.id] = Date.now();
         if (ans === 'yes') {
@@ -757,7 +758,7 @@ Reply with ONLY one JSON object:
   };
   const onHub = () => { hubSync().then(() => { paint(); if (root) offerMoves(); }); };   // 스케줄 화면을 보고 있을 때만 묻는다
   window.addEventListener('dreamworld:change', onHub);
-  const switchWorld = id => { if (!W[id] || id === DID) return true; if (genLock) { api.toast('AI가 일정을 짜는 중이라 세계를 바꿀 수 없어요', 'err'); return false; } save(); WL.cur = id; DID = id; D = W[id]; saveWL(); ui.weekIds = []; paint(); return true; };
+  const switchWorld = id => { if (!W[id] || id === DID) return true; if (genLock) { api.toast('AI가 일정을 짜는 중이라 세계를 바꿀 수 없어요', 'err'); return false; } save(); WL.cur = id; DID = id; D = W[id]; saveWL(); ui.weekIds = null; paint(); return true; };
   const newWorld = () => {
     const name = h('input.ds-in', { placeholder: '세계 이름 (예: 마법학교, 아이돌 AU)' }), picked = new Set();
     const box = h('div.ds-chips'); const draw = () => box.replaceChildren(...(api.data.chars || []).map(c => h('button.ds-chip' + (picked.has(c.id) ? '.ds-on' : ''), { type: 'button', onclick: () => { picked.has(c.id) ? picked.delete(c.id) : picked.add(c.id); draw(); } }, c.name))); draw();
@@ -800,7 +801,7 @@ Reply with ONLY one JSON object:
       box.replaceChildren(
         h('label.ds-tog', h('input', { type: 'checkbox', checked: injectOn(chat), onchange: run(ev => { D.chats[chat.id] = { ...(D.chats[chat.id] || {}), inject: ev.target.checked }; save(); setTimeout(draw); }) }), h('span', '이 방에 일정 알려 주기', h('small', '어제 · 오늘 · 다가오는 일정과 캐릭터 현지 시각'))),
         injectOn(chat) && h('label.ds-tog', h('input', { type: 'checkbox', checked: charAddOn(chat), onchange: run(ev => { D.chats[chat.id] = { ...(D.chats[chat.id] || {}), charAdd: ev.target.checked }; save(); setTimeout(draw); }) }), h('span', '캐릭터가 일정 넣기', h('small', '대화에서 약속이 정해지면 캐릭터가 일정을 넣자고 하고, 확인 창이 떠요'))),
-        ids.length ? h('div.ds-list', list.length ? list.map(i => instRow(i, tz)) : h('p.ds-hint', '오늘부터 3일 동안 일정이 없어요.')) : h('p.ds-hint', '이 방 캐릭터가 스케줄에 없어요. 스케줄 설정에서 넣어 주세요.'),
+        ids.length ? h('div.ds-list', list.length ? list.map(i => instRow(i, tz, () => { if (!switchWorld(wid)) return; editEvent(D.events.find(x => x.id === i.e.id), { onDone: draw }); })) : h('p.ds-hint', '오늘부터 3일 동안 일정이 없어요.')) : h('p.ds-hint', '이 방 캐릭터가 스케줄에 없어요. 스케줄 설정에서 넣어 주세요.'),
         ids.length > 0 && h('div.ds-hint', ids.map(id => `${nameOf(id)} ${placeOf(id)} ${hm(parts(Date.now(), tzOf(id)).min)}`).join(' · ')),
         WL.list.length > 1 ? h('p.ds-hint', `세계: ${worldName(wid)}`) : null,
         h('button.ds-btn', { type: 'button', onclick: () => { switchWorld(wid); api.go(PID); } }, icon('calendar-blank', 15), '스케줄 열기'));
@@ -915,5 +916,5 @@ Reply with ONLY one JSON object:
   `);
 
   ready.then(() => setTimeout(() => hubSync().catch(err => console.warn('[dream-schedule] world', err)), 300));
-  return () => { bye(); clearInterval(timer); window.removeEventListener('dreamworld:change', onHub); document.removeEventListener('visibilitychange', vis); window.removeEventListener('pagehide', bye); delete window.__dreamSchedule; };
+  return () => { bye(); clearInterval(timer); try { hubUnreg?.(); } catch { } window.removeEventListener('dreamworld:change', onHub); document.removeEventListener('visibilitychange', vis); window.removeEventListener('pagehide', bye); delete window.__dreamSchedule; };
 }
