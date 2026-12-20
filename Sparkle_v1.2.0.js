@@ -168,7 +168,7 @@ export function activate(api) {
   const flash = t => api.toast(t);
 
   // ───────── AI ─────────
-  const connOf = () => (api.data.conns || []).find(c => c.id === D.cfg.conn) || null;
+  const connOf = (k = 'conn') => (api.data.conns || []).find(c => c.id === D.cfg[k]) || (k === 'conn' ? null : connOf());   // 기억 전용 연결이 없거나 지워졌으면 기본 연결
   const T = (feat, fn, kind) => window.__dreamLedger ? window.__dreamLedger.run('드림 스파클', feat, fn, kind) : fn();   // 그림은 'image': 동시에 도는 글 호출에 그림 이름표가 붙지 않게
   const IMG = window.__ddImg ||= new Map(), MARK = /\s*\[\[ddimg:([\w-]+)\]\]/, MARKS = /\s*\[\[ddimg:[\w-]+\]\]/g;
   if (!window.__ddImgFetch) {   // 사진을 AI 에게 보이는 통로 (다이어리 · 트위터와 같이 쓴다)
@@ -203,8 +203,8 @@ export function activate(api) {
     };
   }
   const shrinkSend = src => new Promise(res => { const im = new Image(); im.onload = () => { const k = Math.min(1, 768 / Math.max(im.width, im.height)); if (k >= 1 && /^data:image\/jpeg/.test(src)) return res(src); const cv = document.createElement('canvas'); cv.width = Math.round(im.width * k); cv.height = Math.round(im.height * k); try { cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height); res(cv.toDataURL('image/jpeg', 0.82)); } catch { res(null); } }; im.onerror = () => res(null); im.src = src; });
-  const ask = async (sys, msg, maxTokens, photos = []) => {
-    const conn = connOf(), opt = { maxTokens, ...(conn ? { conn } : {}) };
+  const ask = async (sys, msg, maxTokens, photos = [], ck) => {
+    const conn = connOf(ck), opt = { maxTokens, ...(conn ? { conn } : {}) };
     if (!photos.length) return api.ai.quick(sys, msg, opt);
     const imgs = (await Promise.all(photos.map(shrinkSend))).filter(Boolean), id = uid(); IMG.set(id, imgs);
     try { return await api.ai.quick(sys, `${msg}\n\n[[ddimg:${id}]]`, opt); }
@@ -473,7 +473,7 @@ export function activate(api) {
   const MEM_MAX = 12000, squashing = new Set();
   const memPut = (c, lines, name) => { c.sum = [c.sum, ...[].concat(lines)].filter(Boolean).join('\n'); if (c.sum.length > MEM_MAX) memSquash(c, name); };
   const memSquash = (c, name) => { if (squashing.has(c)) return; squashing.add(c); const L = c.sum.split('\n'); let n = 0, k = 0; while (k < L.length - 1 && n < c.sum.length / 2) n += L[k++].length + 1; const old = L.slice(0, k).join('\n');
-    T('기억 압축', () => ask(`Condense these memory notes about ${name} and the user (a relationship on Sparkle, a dating app) into short English bullet lines, at most 2500 characters. Keep every key event with its date (first talk, confessions, rings, dates, fights and making up, secrets revealed, promises) and how they feel now; drop small talk; merge quiet days into ranges like "2026-12-01~12-05:". Reply with only the notes.`, old, 1500))
+    T('기억 압축', () => ask(`Condense these memory notes about ${name} and the user (a relationship on Sparkle, a dating app) into short English bullet lines, at most 2500 characters. Keep every key event with its date (first talk, confessions, rings, dates, fights and making up, secrets revealed, promises) and how they feel now; drop small talk; merge quiet days into ranges like "2026-12-01~12-05:". Reply with only the notes.`, old, 1500, [], 'memConn'))
       .then(raw => { const t = String(raw || '').replace(/^```\w*\n?|```$/g, '').trim(), cur = c.sum.split('\n'); if (!t || cur.slice(0, k).join('\n') !== old) throw new Error('skip'); c.sum = [t, ...cur.slice(k)].join('\n'); save(); })
       .catch(err => { console.warn('[dream-sparkle] memory squash', err); if (c.sum.length > MEM_MAX) { c.sum = c.sum.slice(-MEM_MAX); save(); } }).finally(() => squashing.delete(c)); };
   const memLine = (m, name, me = userName()) => m.from === 'sys' ? `(${m.mem})` : `${m.from === 'me' ? me : name}: ${m.gift ? `[gift: ${GIFTS[m.gift]?.[3]}] ` : ''}${m.post ? `[board post: ${m.post.t}] ` : ''}${clip(m.text, 220)}${m.pic ? ` [photo: ${clip(m.pic.ko || m.pic.desc, 60)}]` : ''}${m.mis ? ` [${m.mis}]` : ''}`;
@@ -484,7 +484,7 @@ export function activate(api) {
     const chunk = force ? un : un.slice(0, un.indexOf(nn[29]) + 1), upTo = chunk.at(-1).ts, p = D.ppl[key], H = WM(), day = ts => H ? H.day(ts) : new Date(ts - 5 * 36e5).toISOString().slice(0, 10); memBusy = true;
     const byDay = new Map(); for (const m of chunk) { const k = day(m.ts); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(m); }
     const body = [...byDay].map(([k, l]) => `## ${k}\n${l.map(m => memLine(m, name, me || undefined)).join('\n')}`).join('\n\n');
-    return T('대화 기억', () => ask(`You write memory notes from a chat on Sparkle, a dating app, between the user (${me ? `anonymous blind notes, nickname "${me}"; never write any other name for the user` : `${realName()}, who goes by "${userName()}" on Sparkle`}) and ${name}. Lines in (parentheses) are app events. Focus on the big moments and how each one changed things between them: the first talk, confessions, gifts and rings, dates, fights and making up, secrets or identities revealed, promises and plans, missions. Small talk gets a few words at most. One note per day heading below, English, short bullet lines, at most 700 characters per day (a quiet day can be one line). Reply ONLY JSON: {"notes":{"YYYY-MM-DD":"…"}}`, body, 2000))
+    return T('대화 기억', () => ask(`You write memory notes from a chat on Sparkle, a dating app, between the user (${me ? `anonymous blind notes, nickname "${me}"; never write any other name for the user` : `${realName()}, who goes by "${userName()}" on Sparkle`}) and ${name}. Lines in (parentheses) are app events. Focus on the big moments and how each one changed things between them: the first talk, confessions, gifts and rings, dates, fights and making up, secrets or identities revealed, promises and plans, missions. Small talk gets a few words at most. One note per day heading below, English, short bullet lines, at most 700 characters per day (a quiet day can be one line). Reply ONLY JSON: {"notes":{"YYYY-MM-DD":"…"}}`, body, 2000, [], 'memConn'))
       .then(raw => { const j = json(raw), lines = [];
         for (const [k, l] of byDay) { const t = String(j?.notes?.[k] || '').trim(); if (!t || t === '-') continue; lines.push(`${k}: ${t}`);
           if (H && p?.cid) for (const w of worldsOf(p.cid)) { try { H.add(w.id, 'dream-sparkle', `스파클 ${name}`, clip(t, 1400), [p.cid], l.at(-1).ts, { day: k, src: { k: key, from: l[0].ts, to: l.at(-1).ts } }); } catch (err) { console.warn('[dream-sparkle] world memory', err); } } }
@@ -1236,7 +1236,7 @@ ${dateRecent(x).map(e => `${e.from === 'me' ? 'USER' : e.from === 'sys' ? 'NOTE'
   const dsumBusy = new Set();
   const dateDigest = (p, x) => { const un = x.log.filter(e => e.ts > (x.sumTs || 0)); if (un.length < 24 || dsumBusy.has(x.id)) return; const chunk = un.slice(0, un.length - 16), upTo = chunk.at(-1).ts; dsumBusy.add(x.id);
     const body = chunk.map(e => `${e.from === 'me' ? 'USER' : e.from === 'sys' ? 'NOTE' : p.name.toUpperCase()}: ${(e.segs || []).map(s => s.n ? s.n : `"${s.say}"`).join(' ')}`).join('\n');
-    T('데이트 요약', () => ask(`You keep running notes of a date between the user (${userName()}) and ${p.name}. Merge the earlier notes with the new part into one English summary of the date so far: what happened in order, how they feel, promises, anything to remember. At most 1500 characters. Reply with only the summary.`, `${x.sum ? `Earlier notes:\n${x.sum}\n\n` : ''}New part:\n${body}`, 1200))
+    T('데이트 요약', () => ask(`You keep running notes of a date between the user (${userName()}) and ${p.name}. Merge the earlier notes with the new part into one English summary of the date so far: what happened in order, how they feel, promises, anything to remember. At most 1500 characters. Reply with only the summary.`, `${x.sum ? `Earlier notes:\n${x.sum}\n\n` : ''}New part:\n${body}`, 1200, [], 'memConn'))
       .then(raw => { const t = String(raw || '').replace(/^```\w*\n?|```$/g, '').trim(); if (!t) throw new Error('empty'); x.sum = clip(t, 2000); x.sumTs = upTo; save(); })
       .catch(err => console.warn('[dream-sparkle] date summary', err)).finally(() => dsumBusy.delete(x.id)); };
   // 데이트 삽화 — 턴마다 AI가 장면(ill)을 같이 보낸다 · 배경만 · 배경 + 상대 · 배경 + 상대 + 나
@@ -2434,13 +2434,13 @@ Reply ONLY JSON: {"description":"","personality":"","scenario":"","first_mes":""
     const row = ([id, c, p]) => { const n = (c.sum || '').length, un = memNew(id, c).filter(m => m.from !== 'sys').length;
       return h('button.spk-row', { type: 'button', onclick: () => memView(id) }, av(p || { anon: 1 }, 40), h('div.spk-rmain', h('div.spk-rtop', p ? nmB(p) : h('b', U(c.nick || '')), h('span.spk-sp'), h('small.spk-dim', n ? `${n.toLocaleString()}자` : '아직 없음')),
         h('div.spk-rsub', h('span', U(`${p ? '매칭 대화' : '블라인드 쪽지'}${un ? ` · 요약 안 된 메시지 ${un}개` : ''}`))))); };
-    return h('div', h('div.spk-sec', h('small.spk-dim', `대화나 쪽지가 길어지면 AI가 요약해 둔 기억이에요. 상대는 이걸 보고 예전 일을 떠올려요. 눌러서 보고, 줄마다 고치거나 지울 수 있어요.${D.cfg.memOn ? '' : ' 지금은 「대화 기억」 설정이 꺼져 있어서 새로 쌓이지 않아요.'}`)),
+    return h('div', h('div.spk-sec', field('기억 전용 AI 연결', sel({ '': '대화와 같은 연결', ...Object.fromEntries((api.data.conns || []).map(c => [c.id, c.name || c.model || c.id])) }, D.cfg.memConn || '', v => { D.cfg.memConn = v; save(); paint(); }), '대화 기억 요약 · 기억 압축 · 데이트 요약에만 써요. 지운 연결이면 대화와 같은 연결로 해요'), h('small.spk-dim', `대화나 쪽지가 길어지면 AI가 요약해 둔 기억이에요. 상대는 이걸 보고 예전 일을 떠올려요. 눌러서 보고, 줄마다 고치거나 지울 수 있어요.${D.cfg.memOn ? '' : ' 지금은 「대화 기억」 설정이 꺼져 있어서 새로 쌓이지 않아요.'}`)),
       L.length ? h('div.spk-list', ...L.map(row)) : empty('bookmark-simple', '아직 기억이 없어요', '대화나 쪽지가 길어지면 요약해서 여기 모여요'));
   };
   // 나 탭 나누기 — 프로필 · 스파클 · 설정 (앞의 4칸 · 지갑과 설명서 · 나머지)
   const meTabs = el => { const k = [...el.children], g = { prof: k.slice(0, 4), gal: ui.mtab === 'gal' ? [gallery()] : [], mem: ui.mtab === 'mem' ? [memList()] : [], wal: k.slice(4, 6), set: k.slice(6) }[ui.mtab] || k.slice(0, 4);
     const tb = (x, l) => h('button.spk-mtab' + (ui.mtab === x ? '.spk-on' : ''), { type: 'button', onclick: () => { ui.mtab = x; paint(); } }, h('span', l));
-    el.replaceChildren(h('div.spk-mtabs', tb('prof', '프로필'), tb('gal', '갤러리'), tb('wal', '스파클'), tb('set', '설정'), tb('mem', '기억')), ...g); return el; };
+    el.replaceChildren(h('div.spk-mtabs', tb('prof', '프로필'), tb('gal', '갤러리'), tb('wal', '스파클'), tb('mem', '기억'), tb('set', '설정')), ...g); return el; };
   // 내 카드: 남이 보는 모습 그대로 + 나에게 스파크 · 좋아요
   const myCard = () => {
     const m = D.me, L = ppl(), sp = L.filter(p => p.sparkedMe), lk = L.filter(p => p.likesMe && firstOf(p) === 'them');
