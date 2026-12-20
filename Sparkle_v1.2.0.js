@@ -2138,15 +2138,15 @@ Reply ONLY JSON: {"description":"","personality":"","scenario":"","first_mes":""
       field('자동으로 그릴 것', sel(ILLW, dc.illWho || 'ai', v => { dc.illWho = v; save(); }))),
       actions: [{ label: '닫기' }] }); };
   // 기억 보기 — 이 사람과의 대화 · 데이트 요약 (AI에게 그대로 가요 · 영어)
-  const memView = id => { const p = D.ppl[id], c = D.chats[id]; if (!p || !c) return; let busyM = false; const box = h('div.spk-form.spk-scrollf');
+  const memView = id => { const nt = D.notes[id], p = nt ? { name: nt.nick } : D.ppl[id], c = nt || D.chats[id]; if (!p || !c) return; let busyM = false; const box = h('div.spk-form.spk-scrollf');   // 쪽지 기억도 같은 창
     const lines = () => (c.sum || '').split('\n').filter(t => t.trim());
     const draw = () => { const L = lines(), n = (c.sum || '').length, un = c.msgs.filter(m => m.ts > (D.memAt[id] || 0) && m.from !== 'sys').length;
       const row = (t, i) => h('div.spk-memr', h('p', U(t)),
         h('button.spk-ib', { type: 'button', title: '고치기', 'aria-label': '고치기', onclick: () => editText('기억 고치기', [['', t]], ([v]) => { const a = lines(); a[i] = v; c.sum = a.filter(s => s.trim()).join('\n'); draw(); }) }, icon('pencil-simple', 16)),
-        h('button.spk-ib', { type: 'button', title: '지우기', 'aria-label': '지우기', onclick: async () => { if (!(await api.confirm('이 기억을 지울까요?', '지우기', true))) return; const a = lines(); a.splice(i, 1); c.sum = a.join('\n'); save(); draw(); } }, icon('trash', 16)));
+        h('button.spk-ib', { type: 'button', title: '지우기', 'aria-label': '지우기', onclick: async () => { if (!(await api.confirm('이 기억을 지울까요?', '지우기', true))) return; const a = lines(); a.splice(i, 1); c.sum = a.join('\n'); save(); draw(); paint(); } }, icon('trash', 16)));
       box.replaceChildren(h('small.spk-dim', `${n.toLocaleString()} / ${MEM_MAX.toLocaleString()}자 (약 ${Math.round(n / 4).toLocaleString()}토큰) · 넘치면 오래된 것부터 압축해요`),
         L.length ? h('div.spk-meml', ...L.map(row)) : h('small.spk-dim', '아직 기억이 없어요. 대화가 쌓이면 요약해 둬요'),
-        h('button.spk-btn', { type: 'button', disabled: busyM || !un || memBusy, onclick: async () => { busyM = true; draw(); try { await digest(id, p.name, c, true); } finally { busyM = false; if (box.isConnected) draw(); } } }, icon(busyM ? 'arrow-clockwise' : 'sparkle', 14), busyM ? '요약하는 중…' : `지금 요약하기 (안 된 메시지 ${un}개)`)); };
+        h('button.spk-btn', { type: 'button', disabled: busyM || !un || memBusy, onclick: async () => { busyM = true; draw(); try { await digest(id, p.name, c, true, nt ? myNick() : ''); } finally { busyM = false; if (box.isConnected) draw(); paint(); } } }, icon(busyM ? 'arrow-clockwise' : 'sparkle', 14), busyM ? '요약하는 중…' : `지금 요약하기 (안 된 메시지 ${un}개)`)); };
     draw(); api.modal({ title: `${p.name}님과의 기억`, wide: true, body: box, actions: [{ label: '닫기', cls: 'primary' }] }); };
   const dateView = (id, pastId) => {
     const p = D.ppl[id], d = D.dates[id], x = pastId ? d?.past.find(v => v.id === pastId) : d?.cur; if (!p || !x) return empty('map-pin', '데이트가 없어요');
@@ -2420,16 +2420,27 @@ Reply ONLY JSON: {"description":"","personality":"","scenario":"","first_mes":""
         it('프로필', '상대에게 보이는 내 카드예요. 고치기에서 사진, 소개, 성격, 19금 배지를 바꿔요. 나에게 스파크한 사람도 여기서 보여요.'),
         it('갤러리', '스파클에서 받거나 그린 사진이 모여요.'),
         it('스파클', '지갑과 기록, 얻는 법과 쓰는 곳을 정리한 스파클 설명서가 있어요. 하루 첫 접속마다 +', c(DAILY), '.'),
-        it('설정', '언어, 분위기, 사진, 데이트, 그림체 같은 설정이에요. 드림랜드 하단바 접기는 Z Tools에서 정해요.')] };
+        it('설정', '언어, 분위기, 사진, 데이트, 그림체 같은 설정이에요. 드림랜드 하단바 접기는 Z Tools에서 정해요.'),
+        it('기억', '대화와 쪽지마다 AI가 요약해 둔 기억이 모여요. 눌러서 보고, 줄마다 고치거나 지워요.')] };
     const T = { meet: '만나기', noti: '알림', chat: '대화', board: '게시판', me: '나' };
     api.modal({ title: `${T[t] || '스파클'} 설명`, body: h('div.spk-help', ...(B[t] || B.meet)()), actions: [{ label: '닫기', cls: 'primary' }] });
   };
   // 스파클 화면에서 드림랜드 하단바 접기 (Z Tools에서 끄면 html.zt-spk-show)
   const railCls = () => document.documentElement.classList.toggle('spk-page', !!root);
+  // 기억 모아 보기 — 매칭 대화 · 쪽지마다 요약 (눌러서 보고 고친다 · 공개한 쪽지 기억은 매칭 대화로 옮겨 갔다)
+  const memList = () => {
+    const L = [...Object.keys(D.chats).filter(id => D.ppl[id]).map(id => [id, D.chats[id], D.ppl[id]]), ...Object.values(D.notes).filter(n => n.st !== 'revealed').map(n => [n.id, n, null])]
+      .filter(([, c]) => c.sum || c.msgs?.length).sort((a, b) => (b[1].msgs?.at(-1)?.ts || 0) - (a[1].msgs?.at(-1)?.ts || 0));
+    const row = ([id, c, p]) => { const n = (c.sum || '').length, un = memNew(id, c).filter(m => m.from !== 'sys').length;
+      return h('button.spk-row', { type: 'button', onclick: () => memView(id) }, av(p || { anon: 1 }, 40), h('div.spk-rmain', h('div.spk-rtop', p ? nmB(p) : h('b', U(c.nick || '')), h('span.spk-sp'), h('small.spk-dim', n ? `${n.toLocaleString()}자` : '아직 없음')),
+        h('div.spk-rsub', h('span', U(`${p ? '매칭 대화' : '블라인드 쪽지'}${un ? ` · 요약 안 된 메시지 ${un}개` : ''}`))))); };
+    return h('div', h('div.spk-sec', h('small.spk-dim', `대화나 쪽지가 길어지면 AI가 요약해 둔 기억이에요. 상대는 이걸 보고 예전 일을 떠올려요. 눌러서 보고, 줄마다 고치거나 지울 수 있어요.${D.cfg.memOn ? '' : ' 지금은 「대화 기억」 설정이 꺼져 있어서 새로 쌓이지 않아요.'}`)),
+      L.length ? h('div.spk-list', ...L.map(row)) : empty('bookmark-simple', '아직 기억이 없어요', '대화나 쪽지가 길어지면 요약해서 여기 모여요'));
+  };
   // 나 탭 나누기 — 프로필 · 스파클 · 설정 (앞의 4칸 · 지갑과 설명서 · 나머지)
-  const meTabs = el => { const k = [...el.children], g = { prof: k.slice(0, 4), gal: ui.mtab === 'gal' ? [gallery()] : [], wal: k.slice(4, 6), set: k.slice(6) }[ui.mtab] || k.slice(0, 4);
+  const meTabs = el => { const k = [...el.children], g = { prof: k.slice(0, 4), gal: ui.mtab === 'gal' ? [gallery()] : [], mem: ui.mtab === 'mem' ? [memList()] : [], wal: k.slice(4, 6), set: k.slice(6) }[ui.mtab] || k.slice(0, 4);
     const tb = (x, l) => h('button.spk-mtab' + (ui.mtab === x ? '.spk-on' : ''), { type: 'button', onclick: () => { ui.mtab = x; paint(); } }, h('span', l));
-    el.replaceChildren(h('div.spk-mtabs', tb('prof', '프로필'), tb('gal', '갤러리'), tb('wal', '스파클'), tb('set', '설정')), ...g); return el; };
+    el.replaceChildren(h('div.spk-mtabs', tb('prof', '프로필'), tb('gal', '갤러리'), tb('wal', '스파클'), tb('set', '설정'), tb('mem', '기억')), ...g); return el; };
   // 내 카드: 남이 보는 모습 그대로 + 나에게 스파크 · 좋아요
   const myCard = () => {
     const m = D.me, L = ppl(), sp = L.filter(p => p.sparkedMe), lk = L.filter(p => p.likesMe && firstOf(p) === 'them');
