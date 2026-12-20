@@ -2514,7 +2514,7 @@ Reply ONLY JSON: {"description":"","personality":"","scenario":"","first_mes":""
         cfg.pics === 'auto' ? tog('게시판 댓글 사진도 자동으로 그리기', !!cfg.cpic, v => set('cpic', v), '끄면 댓글 사진은 눌러서 그려요') : null,
         tog('먼저 말 걸기 (선톡)', cfg.first, v => set('first', v), '상대가 먼저 좋아요를 눌렀으면 상대가 먼저 말을 걸어요 · 끄면 늘 내가 먼저'),
         tog('유저 편향 방지', !!cfg.neutral, v => set('neutral', v), '켜면 상대가 내 편을 들어 주지 않고 성격 · 호감도대로만 반응해요 · 호감도도 쉽게 오르지 않아요 (대화 · 데이트 · 쪽지 · 게시판)'),
-        tog('대화 기억', cfg.memOn, v => set('memOn', v), '긴 대화는 요약해 두고, 세계 캐릭터와의 대화는 그 캐릭터 세계의 드림 월드 기억에도 남겨요'),
+        tog('대화 기억', cfg.memOn, v => set('memOn', v), '긴 대화와 쪽지는 요약해서 기억해 둬요 · 기억 탭에서 보고 고쳐요'),
         field('스파클 배경', h('textarea.spk-in', { rows: 2, value: cfg.world, placeholder: '비우면 지금 현실 같은 세상', onchange: e => { cfg.world = e.target.value.trim(); save(); } }), '모든 세계가 같이 쓰는 앱이라 세계관은 여기 따로')),
       h('details.spk-sec.spk-fold', h('summary', h('h4', icon('cards', 16), '카드 공유하기')), h('small.spk-dim', `내가 만난 사람 카드를 PNG 로 나누고, 다른 사람 카드를 불러와요. 스파클은 들지 않아요. 프로필 사진과 잠긴 사진 2장이 다 그려진 사람만 보낼 수 있어요. ${SHARE_NOTE}`),
         h('div.spk-row0.spk-wrap', h('button.spk-btn.spk-sm', { type: 'button', onclick: shareOut }, icon('download-simple', 14), '카드 내보내기'), h('button.spk-btn.spk-sm', { type: 'button', onclick: shareIn }, icon('upload-simple', 14), '카드 불러오기'))),
