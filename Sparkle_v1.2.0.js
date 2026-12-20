@@ -8,8 +8,9 @@ export const manifest = {
 
 export function activate(api) {
   // 백업(드림 월드): 불러온 뒤에는 다시 켤 때까지 저장하지 않는다
-  let frozen = false; const stSet = (k, v) => frozen ? Promise.resolve() : api.store.set(k, v);
+  let frozen = false, loadBad = false; const stSet = (k, v) => frozen ? Promise.resolve() : api.store.set(k, v);
   const BK = async ({ pics = true } = {}) => {
+    if (loadBad) { console.warn('[dream-sparkle] backup skipped: data not loaded'); return { stores: {}, images: {} }; }   // 못 불러온 빈 기록을 백업하지 않는다
     const stores = { [KEY]: D };
     const images = {};
     if (pics) { const db = await imgDb(); await new Promise(res => { const q = db.transaction('img').objectStore('img').openCursor(); q.onsuccess = () => { const c = q.result; if (!c) return res(); images[c.key] = c.value; c.continue(); }; q.onerror = () => res(); }); }
@@ -104,7 +105,7 @@ export function activate(api) {
       if (v) { v.memAt = {}; if (v.cfg?.heat === 'sweet') v.cfg.heat = 'mix'; }
     }
     D = merge(v); applyLists(); D.me.hobbies = (D.me.hobbies || []).map(hob);   // 관심사는 자유 글
-    if (bad) { frozen = true; api.toast('스파클 기록을 불러오지 못해서 이번에는 저장하지 않아요. 드림랜드를 다시 열어 주세요', 'err'); }   // 빈 기록으로 덮어쓰지 않게
+    if (bad) { frozen = loadBad = true; api.toast('스파클 기록을 불러오지 못해서 이번에는 저장하지 않아요. 드림랜드를 다시 열어 주세요', 'err'); }   // 빈 기록으로 덮어쓰지 않게
     for (const p of Object.values(D.ppl || {})) delete p.detBusy; for (const n of Object.values(D.notes || {})) if (n.st === 'revealing') n.st = 'open';   // 작업 도중 앱이 닫혀 남은 표시
     for (const k of Object.keys(D.chr || {})) if (!['meet', 'call'].includes(D.chr[k])) delete D.chr[k];   // AI가 정해 두던 건 지우고 내가 고른 캐릭터만
     for (const p of Object.values(D.ppl || {})) { if (p.ring === 'no') p.ring = ''; if (p.ring === 'yes' && D.chats[p.id]) D.chats[p.id].ring = true; if (p.soul && p.soulK == null) p.soulK = 3; }   // 반지 상태 · 영혼 계약을 상대가 느낄 기회
@@ -1091,7 +1092,7 @@ ${HEAT[p ? heatOf(p) : D.cfg.heat === 'mix' ? (n.heat ||= pickHeat()) : D.cfg.he
 Reply ONLY JSON: {"msgs":[{"text":"","ko":"","image":"","imageKo":"","self":false}],${p || n.tags ? '' : '"tags":"",'}"aff":0,"reveal":"","leave":false}
 
 ${D.cfg.memOn && n.sum ? `## Earlier in these notes (summary)\n${n.sum}\n\n` : ''}## Chat so far
-${(L => { const un = L.filter(m => m.ts > (D.memAt[n.id] || 0)); return D.cfg.memOn && un.length > 24 ? un.slice(-40) : L.slice(-24); })(n.msgs.filter(m => m.from !== 'sys')).map(m => `${m.from === 'me' ? 'USER' : 'YOU'}: ${m.text}${m.pic ? ` [photo: ${clip(m.pic.desc, 80)}]` : ''}`).join('\n') || '(nothing yet)'}`; };
+${(L => { const un = L.filter(m => m.ts > (D.memAt[n.id] || 0)); return D.cfg.memOn && un.length > 24 ? un.slice(-50) : L.slice(-24); })(n.msgs.filter(m => m.from !== 'sys')).map(m => `${m.from === 'me' ? 'USER' : 'YOU'}: ${m.text}${m.pic ? ` [photo: ${clip(m.pic.desc, 80)}]` : ''}`).join('\n') || '(nothing yet)'}`; };
   const noteReply = async (id, photos = [], plea = false) => {   // plea: 내가 막은 쪽지 상대의 최후의 메시지
     const n = D.notes[id]; if (!n || busy.has(id) || n.st !== 'open' || (n.blk && !plea)) return; busy.add(id); paint(); const wid = DID;
     try {
@@ -2440,7 +2441,7 @@ Reply ONLY JSON: {"description":"","personality":"","scenario":"","first_mes":""
         h('div', h('b', '대화 · 쪽지'), h('br'), h('small.spk-dim', '답장을 받은 뒤 요약 안 된 메시지가 40개가 되면 오래된 30개를 날짜별로 요약해요.', h('br'), '최근 것은 원문으로 남겨요.', h('br'), '「지금 요약하기」는 개수와 상관없이 남은 걸 바로 요약해요.')),
         h('div', h('b', '데이트'), h('br'), h('small.spk-dim', '요약 안 된 장면이 24개가 되면 최근 16개만 빼고 요약해요 (2,000자까지).', h('br'), '데이트가 끝나면 한 줄로 대화 기억에 남아요.')),
         h('div', h('b', '압축'), h('br'), h('small.spk-dim', `한 사람의 기억이 ${MEM_MAX.toLocaleString()}자(약 3,000토큰)를 넘으면 오래된 절반을 2,500자 안으로 다시 줄여요.`, h('br'), `실패하면 오래된 것부터 잘라요.`)),
-        h('div', h('b', '상대가 기억하는 범위'), h('br'), h('small.spk-dim', '상대는 답할 때 기억과 최근 메시지를 같이 봐요.', h('br'), '최근 메시지는 대화 30개, 쪽지 24개까지 봐요.', h('br'), '아직 요약 안 된 게 많으면 대화 50개, 쪽지 40개까지 늘려서, 잊히는 메시지가 없게 해요.')))),
+        h('div', h('b', '상대가 기억하는 범위'), h('br'), h('small.spk-dim', '상대는 답할 때 기억과 최근 메시지를 같이 봐요.', h('br'), '최근 메시지는 대화 30개, 쪽지 24개까지 봐요.', h('br'), '아직 요약 안 된 게 많으면 둘 다 50개까지 늘려서, 잊히는 메시지가 없게 해요.')))),
       L.length ? h('div.spk-list', ...L.map(row)) : empty('bookmark-simple', '아직 기억이 없어요', '대화나 쪽지가 길어지면 요약해서 여기 모여요'));
   };
   // 나 탭 나누기 — 프로필 · 스파클 · 설정 (앞의 4칸 · 지갑과 설명서 · 나머지)
