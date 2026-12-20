@@ -2,7 +2,7 @@
 // 찌릿한 소개팅 앱. 카드를 넘기고(좋아요 · 패스 · ⚡ 스파크), 서로 좋아하면 매칭 → 대화. 익명 게시판(지역 탭) · 블라인드 쪽지(서로 동의하면 프로필 공개),
 // 스파클(재화) · 미션 · 선물 · 사진. 대화는 드림 월드 기억으로 정리된다.
 export const manifest = {
-  id: 'dream-sparkle', name: '스파클', version: '1.1.1', author: 'Z',
+  id: 'dream-sparkle', name: '스파클', version: '1.2.0', author: 'Z',
   description: '찌릿한 소개팅 앱. 지역별 카드 넘기기 · 스파크 · 매칭 대화 · 익명 게시판 · 블라인드 쪽지 · 스파클 재화 · 미션 · 선물 · 사진 · 카드 공유. 모든 세계가 같이 쓰고, 여러 세계 캐릭터가 가입해 있을 수 있다.',
 };
 
@@ -31,7 +31,7 @@ export function activate(api) {
 
   // ───────── 값 ─────────
   const START = 30, DAILY = 5, POST_GAIN = 2, POST_MAX = 5, HOT_L = 300, HOT_C = 30, HOT_MS = 864e5, FREE_SEARCH = 3, FREE_LIKES = 2, CARDS = 5, FREE_TURNS = 30, NH_P = 0.1, NH_MAX = 2, ODD = new Set(['spook', 'fantasy']), GOD_P = 0.05, GODW = new Set(['spook', 'fantasy', 'mfan']);
-  const PRICE = { search: 5, spark: 5, like: 3, more: 2, turns: 3, unl: 10, nudge: 2, peek: 5, date: 10, ext: 2, last: 5 };   // 값 낮춤
+  const PRICE = { search: 5, spark: 5, like: 3, more: 2, turns: 3, unl: 10, nudge: 2, peek: 5, date: 10, ext: 2, last: 5 };
   // 아이템 (나에게만 있는 시스템 · 모두 1회용 · 상점에서 구매해 두거나, 쓸 때 없으면 그 자리에서 구매해서 바로 쓴다) [이모지, 이름, 값, 갈래, 설명]
   const ITEMS = {
     soul: ['📜', '영혼 계약서', 20, 'special', '마음에 든 매칭 상대와 영혼 계약을 맺고 캐릭터 카드(PNG)로 데리고 나와요. 썸네일은 그 사람 사진 중에서 고르고, 성격 · 서사를 다듬고, 숨은 정보 · 함께한 기억을 넣을지, 영혼 계약을 알고 있을지 정해요. AI를 한 번 불러서 요약 · 정리 · 첫 메시지까지 만들고, 영어로 옮길 수도 있어요. 계약한 사람은 스파클에 그대로 남고 이름 옆에 📜이 붙어요.'],
@@ -525,7 +525,7 @@ export function activate(api) {
   const originLine = p => [p.genre && GEN_ALL[p.genre] ? `Your world: ${GEN_ALL[p.genre][1]}${p.world ? ` — ${p.world}` : ''}${p.src ? `; you are ${p.canon ? 'the canon character' : 'an original character living in the world'} of "${p.src}"` : ''}.` : '',
     p.secret ? `Your hidden true nature / secret (you don't reveal it easily): ${p.secret}.` : '', p.hidHob ? `What you are really into, privately: ${p.hidHob}.` : '', p.via ? `You reach Sparkle through: ${p.via}.` : '', p.why ? `Why you joined Sparkle (you know this about yourself): ${p.why}` : '', p.spk ? `What sparkles mean in your world: ${p.spk} When you mention them, use one natural word (your world's own word, or just 스파클) — never a gloss in brackets like "별빛(스파클)".` : ''].filter(Boolean).join(' ');
   const MULTI = 'Sparkle links members across worlds and dimensions; people may come from other realities, and everyone accepts that.';
-  const MEETX = 'Members live in different worlds, so nobody meets in the real world: a meet-up happens in a private space Sparkle opens for the two of them, and it can be anything they agree on (a night beach, a rooftop bar, a castle garden, a café from one of their worlds…). Never name a real city, district, station or venue as a meeting spot.';   // 1.8.31
+  const MEETX = 'Members live in different worlds, so nobody meets in the real world: a meet-up happens in a private space Sparkle opens for the two of them, and it can be anything they agree on (a night beach, a rooftop bar, a castle garden, a café from one of their worlds…). Never name a real city, district, station or venue as a meeting spot.';
   const wantsTxt = () => String(D.cfg.wants ?? D.cfg.works ?? '').trim();   // 원하는 것 한 칸 (예전 「꼭 나왔으면 하는 작품」)
   const genresOn = () => { const g = (D.cfg.genres || []).filter(k => GEN_ALL[k]); return g.length ? g : ['modern']; };
   // 캐릭터: 안 씀 · 가입만 · 열심히 (비우면 AI가 정한다)
@@ -2587,7 +2587,7 @@ Reply ONLY JSON: {"description":"","personality":"","scenario":"","first_mes":""
     daily(); expire(); markRead(ui.view); paint(); pings();
   } });
   api.on('route', p => { if (p !== PID) { root = null; tabsEl = null; document.documentElement.classList.remove('spk-page', 'spk-peek'); } });
-  setInterval(() => { try { tick(); } catch (err) { console.warn('[dream-sparkle] tick', err); } }, 15000);   // 읽음 · 좋아요 · 최후의 메시지 · 정지 풀림
+  const tickT = setInterval(() => { try { tick(); } catch (err) { console.warn('[dream-sparkle] tick', err); } }, 15000);   // 읽음 · 좋아요 · 최후의 메시지 · 정지 풀림
 
   const MENU_MASK = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M11 20s-7-4.4-8.6-8.8A4.6 4.6 0 0 1 11 7.4a4.6 4.6 0 0 1 7.6 1.4M18.5 12.5c.3 2 .9 2.6 2.9 2.9-2 .3-2.6.9-2.9 2.9-.3-2-.9-2.6-2.9-2.9 2-.3 2.6-.9 2.9-2.9z' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/></svg>`)}")`, MENU_SEL = `:is(#rail, .more-grid, .zt-folder, .palette-item) svg.ic:has(> path[d="${PAGE_D}"])`;
   api.style(`
@@ -2769,7 +2769,6 @@ Reply ONLY JSON: {"description":"","personality":"","scenario":"","first_mes":""
   /* 1.5.0 */
   .spk-g4.spk-g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); } .spk-g4 > .spk-chip > svg { vertical-align: -1px; margin-right: 2px; }
   .spk-both { display: flex; flex-direction: column; } .spk-txo { display: block; margin-top: 3px; font-size: .8em; opacity: .68; line-height: 1.45; }
-  .spk-via { display: flex; align-items: center; gap: 5px; font-size: .84em; color: var(--dim); } .spk-auth { font-size: .74em; }
   .spk-drow { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font: inherit; text-align: left; }
   .spk-drow > span:last-child { display: flex; flex-direction: column; min-width: 0; } .spk-drow small { font-size: .78em; } .spk-drow.spk-now { border-color: color-mix(in srgb, var(--sk) 50%, var(--line)); background: color-mix(in srgb, var(--sk) 8%, var(--surface)); } .spk-drow > svg { color: var(--sk); }
   .spk-list > .spk-drow { margin: 4px 12px; width: auto; } .spk-dhead { display: flex; align-items: center; gap: 8px; padding: 12px 14px 2px; font-size: .9em; }
@@ -2873,5 +2872,5 @@ Reply ONLY JSON: {"description":"","personality":"","scenario":"","first_mes":""
   `);
 
   ready.then(() => { badge(); setTimeout(() => hubSync().catch(err => console.warn('[dream-sparkle] world', err)), 300); });
-  return () => { document.documentElement.classList.remove('spk-page', 'spk-peek'); flush(); document.removeEventListener('visibilitychange', vis); window.removeEventListener('pagehide', flush); dotStyle?.remove(); imgDbP?.then(d => d.close(), () => { }); };
+  return () => { clearInterval(tickT); document.documentElement.classList.remove('spk-page', 'spk-peek'); flush(); document.removeEventListener('visibilitychange', vis); window.removeEventListener('pagehide', flush); dotStyle?.remove(); imgDbP?.then(d => d.close(), () => { }); };
 }
