@@ -93,17 +93,19 @@ export function activate(api) {
   });
   const KEY = 'global', DID = 'g';
   let D = null;
-  const merge = v => { const f = fresh(); if (!v || typeof v !== 'object') return f; const d = { ...f, ...v, cfg: { ...f.cfg, ...(v.cfg || {}) }, me: { ...f.me, ...(v.me || {}) }, wallet: { ...f.wallet, ...(v.wallet || {}) }, board: { ...f.board, ...(v.board || {}) } }; d.cfg.ill = { ...f.cfg.ill, ...(d.cfg.ill || {}) }; d.cfg.nko = { ...f.cfg.nko, ...(d.cfg.nko || {}) }; d.cfg.date = { ...f.cfg.date, ...(d.cfg.date || {}) }; if (d.cfg.pics === 'off') d.cfg.pics = 'text'; return d; };   // 「사진 없이」는 없앴다
+  const merge = v => { const f = fresh(); if (!v || typeof v !== 'object') return f; const d = { ...f, ...v, cfg: { ...f.cfg, ...(v.cfg || {}) }, me: { ...f.me, ...(v.me || {}) }, wallet: { ...f.wallet, ...(v.wallet || {}) }, board: { ...f.board, ...(v.board || {}) } }; d.cfg.ill = { ...f.cfg.ill, ...(d.cfg.ill || {}) }; d.cfg.nko = { ...f.cfg.nko, ...(d.cfg.nko || {}) }; d.cfg.date = { ...f.cfg.date, ...(d.cfg.date || {}) }; if (d.cfg.pics === 'off') d.cfg.pics = 'text'; for (const k of Object.keys(f)) if (f[k] && typeof f[k] === 'object' && (!d[k] || typeof d[k] !== 'object')) d[k] = f[k]; return d; };   // 「사진 없이」는 없앴다
   // 칩 목록: 기본값 + 내가 고친 것 (D.lists)
   const LISTS = { types: TYPES, traits: TRAITS }, DEF = JSON.parse(JSON.stringify(LISTS));
   const applyLists = () => { for (const [k, o] of Object.entries(LISTS)) { const src = D.lists?.[k] || DEF[k]; for (const x of Object.keys(o)) delete o[x]; Object.assign(o, JSON.parse(JSON.stringify(src))); } };
   const ready = (async () => {
-    let v = null; try { v = await api.store.get(KEY); } catch { }
-    if (!v) {   // 예전에는 세계마다 따로였다: 사람 · 대화가 가장 많은 것을 가져온다
+    let v = null, bad = false; try { v = await api.store.get(KEY); } catch (err) { bad = true; console.warn('[dream-sparkle] load', err); }
+    if (!v && !bad) {   // 예전에는 세계마다 따로였다: 사람 · 대화가 가장 많은 것을 가져온다
       try { const w = await api.store.get('worlds'); let n = -1; for (const x of w?.list || [{ id: 'main' }]) { const d = await api.store.get(x.id === 'main' ? 'data' : 'data:' + x.id); const k = d ? Object.keys(d.ppl || {}).length + Object.keys(d.chats || {}).length : -1; if (k > n) { n = k; v = d; } } } catch { }
       if (v) { v.memAt = {}; if (v.cfg?.heat === 'sweet') v.cfg.heat = 'mix'; }
     }
     D = merge(v); applyLists(); D.me.hobbies = (D.me.hobbies || []).map(hob);   // 관심사는 자유 글
+    if (bad) { frozen = true; api.toast('스파클 기록을 불러오지 못해서 이번에는 저장하지 않아요. 드림랜드를 다시 열어 주세요', 'err'); }   // 빈 기록으로 덮어쓰지 않게
+    for (const p of Object.values(D.ppl || {})) delete p.detBusy; for (const n of Object.values(D.notes || {})) if (n.st === 'revealing') n.st = 'open';   // 작업 도중 앱이 닫혀 남은 표시
     for (const k of Object.keys(D.chr || {})) if (!['meet', 'call'].includes(D.chr[k])) delete D.chr[k];   // AI가 정해 두던 건 지우고 내가 고른 캐릭터만
     for (const p of Object.values(D.ppl || {})) { if (p.ring === 'no') p.ring = ''; if (p.ring === 'yes' && D.chats[p.id]) D.chats[p.id].ring = true; if (p.soul && p.soulK == null) p.soulK = 3; }   // 반지 상태 · 영혼 계약을 상대가 느낄 기회
     for (const p of Object.values(D.ppl || {})) { const j = String(p.job || ''), i = j.search(/\s*[(（]\s*정체/); if (i > 0) { p.job = j.slice(0, i).trim(); if (!p.secret) p.secret = j.slice(i).replace(/^\s*[(（]\s*|[)）]\s*$/g, '').trim(); } if (p.secret) p.secret = String(p.secret).replace(/^\s*정체\s*[:：]\s*/, '').trim(); { const m = /실제\s*([^·,/]+)/.exec(p.ageKo || ''); if (m && !p.trueLook && !p.cid && (p.race === '' || p.race == null && (p.genre || 'modern') === 'modern' || /^(인간|사람)$/.test(p.race || ''))) { const r = Math.random(); p.hide = r < 0.5 ? 'open' : r < 0.75 ? 'slow' : 'never'; p.hideUp = 1; }   // 인간이라면서 실제 나이가 있는 예전 카드는 숨기는 사람으로
@@ -141,9 +143,11 @@ export function activate(api) {
   // ───────── 스파클 (재화) ─────────
   const WAL = () => D.wallet;
   const earn = (n, why) => { if (!n) return; const w = WAL(); w.n += n; w.log.unshift({ n, why, ts: Date.now() }); w.log.length = Math.min(w.log.length, 80); save(); flash(`+${n} 스파클 · ${why}`); };
+  let paying = false;   // 확인 창이 떠 있는 동안 또 누르면 무시 (두 번 결제 방지)
   const pay = async (n, why, ask = true) => {
+    if (paying) return false;
     const w = WAL(); if (w.n < n) { api.toast(`스파클이 모자라요 (${w.n} / ${n})`, 'err'); return false; }
-    if (ask && !(await api.confirm(`${why}에 ${n} 스파클을 쓸까요? (지금 ${w.n})`, `${n} 스파클 쓰기`))) return false;
+    if (ask) { paying = true; try { if (!(await api.confirm(`${why}에 ${n} 스파클을 쓸까요? (지금 ${w.n})`, `${n} 스파클 쓰기`))) return false; } finally { paying = false; } if (w.n < n) { api.toast(`스파클이 모자라요 (${w.n} / ${n})`, 'err'); return false; } }
     w.n -= n; w.log.unshift({ n: -n, why, ts: Date.now() }); w.log.length = Math.min(w.log.length, 80); save(); paint(); return true;
   };
   // 아이템 쓰기 — 보유한 게 있으면 하나 쓰고, 없으면 그 자리에서 구매해서 바로 쓴다 (못 쓰면 돌려준다)
@@ -151,16 +155,17 @@ export function activate(api) {
   const iName = k => `${ITEMS[k][0]} ${ITEMS[k][1]}`;
   const useIt = async (k, p, note = '') => {
     const inv = D.inv ||= {}, n = inv[k] || 0, [e, name, price] = ITEMS[k], w = WAL();
+    if (paying) return false;
     if (!n && w.n < price) { api.toast(`스파클이 모자라요 (${w.n} / ${price})`, 'err'); return false; }
-    if (!(await api.confirm(`${note ? note + '\n\n' : ''}${p.name}님에게 ${e} ${eul(name)} 쓸까요? ${n ? `(${n}개 보유)` : `보유한 게 없어서 ${price} 스파클로 구매해서 바로 써요 (지금 ${w.n})`}`, n ? '쓰기' : `${price} 스파클로 쓰기`, !!note))) return false;
-    if (n) { inv[k] = n - 1; save(); paint(); return true; }
+    paying = true; try { if (!(await api.confirm(`${note ? note + '\n\n' : ''}${p.name}님에게 ${e} ${eul(name)} 쓸까요? ${n ? `(${n}개 보유)` : `보유한 게 없어서 ${price} 스파클로 구매해서 바로 써요 (지금 ${w.n})`}`, n ? '쓰기' : `${price} 스파클로 쓰기`, !!note))) return false; } finally { paying = false; }
+    if (inv[k] > 0) { inv[k]--; save(); paint(); return true; }
     return pay(price, `${p.name}님에게 ${e} ${name} 구매해서 바로 쓰기`, false);
   };
   const giveBack = (k, why) => { const inv = D.inv ||= {}; inv[k] = (inv[k] || 0) + 1; save(); paint(); api.toast(`${why} · ${jo(iName(k), '은', '는')} 돌려 놨어요`, 'err'); };
   const buyIt = async k => { if (!(await pay(ITEMS[k][2], `${iName(k)} 구매`))) return; const inv = D.inv ||= {}; inv[k] = (inv[k] || 0) + 1; save(); paint(); flash(`${eul(iName(k))} 구매했어요`); };
   const daily = () => { const w = WAL(), t = today(); if (w.day === t) return; const first = !w.day; w.day = t; if (!first) earn(DAILY, '오늘 첫 접속'); else save(); };
   const freeLeft = () => { const s = WAL().srch; return s.day === today() ? Math.max(0, FREE_SEARCH - s.n) : FREE_SEARCH; };
-  let flashT = 0; const flash = t => { clearTimeout(flashT); api.toast(t); };
+  const flash = t => api.toast(t);
 
   // ───────── AI ─────────
   const connOf = () => (api.data.conns || []).find(c => c.id === D.cfg.conn) || null;
@@ -197,7 +202,7 @@ export function activate(api) {
       return prev.call(this, input, init);
     };
   }
-  const shrinkSend = src => new Promise(res => { const im = new Image(); im.onload = () => { const k = Math.min(1, 768 / Math.max(im.width, im.height)); if (k >= 1 && /^data:image\/jpeg/.test(src)) return res(src); const cv = document.createElement('canvas'); cv.width = Math.round(im.width * k); cv.height = Math.round(im.height * k); cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height); res(cv.toDataURL('image/jpeg', 0.82)); }; im.onerror = () => res(null); im.src = src; });
+  const shrinkSend = src => new Promise(res => { const im = new Image(); im.onload = () => { const k = Math.min(1, 768 / Math.max(im.width, im.height)); if (k >= 1 && /^data:image\/jpeg/.test(src)) return res(src); const cv = document.createElement('canvas'); cv.width = Math.round(im.width * k); cv.height = Math.round(im.height * k); try { cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height); res(cv.toDataURL('image/jpeg', 0.82)); } catch { res(null); } }; im.onerror = () => res(null); im.src = src; });
   const ask = async (sys, msg, maxTokens, photos = []) => {
     const conn = connOf(), opt = { maxTokens, ...(conn ? { conn } : {}) };
     if (!photos.length) return api.ai.quick(sys, msg, opt);
@@ -206,6 +211,7 @@ export function activate(api) {
     catch (err) { if (err?.name === 'AbortError') throw err; console.warn('[dream-sparkle] photo call failed, retrying without', err); api.toast('이 연결은 사진을 못 읽어서 사진 없이 보냈어요'); return api.ai.quick(sys, msg, opt); }
     finally { IMG.delete(id); }
   };
+  const yes = v => v === true || v === 'true';   // AI가 "false" 글자로 보내도 거짓
   const json = text => { const s = String(text || ''), i = s.indexOf('{'), j = s.lastIndexOf('}'); if (i < 0 || j <= i) { const t = s.trim(); throw new Error(!t ? 'AI가 빈 답을 보냈어요 (필터에 막혔을 수 있어요)' : `AI가 거절했어요 · "${clip(t.replace(/\s+/g, ' '), 80)}"`); } return JSON.parse(s.slice(i, j + 1).replace(/,\s*([}\]])/g, '$1')); };
   const FRAME = 'This is creative writing for a private interactive-fiction app used by one adult. Sparkle is a fictional dating app inside the user\'s own fictional world; every member, message and picture is invented.';
   const NEU = () => D.cfg.neutral ? '\n- Neutral mode: you are not here to please the user. React strictly from your own personality, goals, mood and current affection; the user is an ordinary member, not special. Warmth, help and forgiveness must be earned, never defaulted to. Do not soften consequences, force a happy turn or rush making up; let awkwardness and conflict sit until the user\'s actions change it. Flattery, neediness or the user\'s distress do not move you by themselves. "aff": bland or ordinary messages are 0 or -1; only what truly fits your taste raises it. Never recite your profile or the world\'s setting; show it through how you talk.' : '', NEUB = () => D.cfg.neutral ? ' Neutral mode: the user is an ordinary member, not special: no extra attention, flattery or automatic support for their posts and comments. Each person reacts by their own mood and taste: some warm, many indifferent, cynical or mocking, and they may ignore the user entirely. Never recite the world\'s setting; show it through how people talk.' : '';   // 유저 편향 방지 모드 (설정)
@@ -233,7 +239,7 @@ export function activate(api) {
     return out;
   };
   const cvOut = (cv, q) => { const u = cv.toDataURL('image/webp', q); return u.startsWith('data:image/webp') ? u : cv.toDataURL('image/jpeg', q); };   // WebP (JPEG 의 절반쯤), 못 만드는 기기면 JPEG
-  const toWebp = (src, w = 1024) => new Promise(res => { const im = new Image(); im.onload = () => { const k = Math.min(1, w / im.width), cv = document.createElement('canvas'); cv.width = Math.round(im.width * k); cv.height = Math.round(im.height * k); cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height); res(cvOut(cv, 0.85)); }; im.onerror = () => res(src); im.src = src; });
+  const toWebp = (src, w = 1024) => new Promise(res => { const im = new Image(); im.onload = () => { const k = Math.min(1, w / im.width), cv = document.createElement('canvas'); cv.width = Math.round(im.width * k); cv.height = Math.round(im.height * k); try { cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height); res(cvOut(cv, 0.85)); } catch { res(src); } }; im.onerror = () => res(src); im.src = src; });
   const viaProxy = (url, headers, body, extra = {}) => fetch('/api/proxy', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-dreamland': '1' }, body: JSON.stringify({ url, method: 'POST', headers, body, ...extra }) });
   // 캐릭터 카드의 생김새 태그 (외형 · 복장 · 네거티브) — 그림 센터 › 캐릭터에서 고친다
   const cardLook = id => { const v = charById(id)?.visual || {}; return [v.appearance, v.outfit].map(x => String(x || '').trim()).filter(Boolean).join(', '); };
@@ -394,7 +400,7 @@ export function activate(api) {
     draw(); return box;
   };
   // 사진 직접 올리기 (원래 그림은 넘겨 볼 수 있게 남긴다)
-  const upPic = (x, done) => { const f = h('input', { type: 'file', accept: 'image/*', style: 'display:none', onchange: async () => { const file = f.files?.[0]; f.remove(); if (!file) return; try { const d = await shrink(file, 1024), id = 'p' + uid(); await imgPut(id, d); if (x.pic.id) x.pic.alts = [...picIds(x), id]; x.pic.id = id; save(); paint(); done?.(); } catch { api.toast('그림을 읽지 못했어요', 'err'); } } }); document.body.append(f); f.click(); };
+  const upPic = (x, done) => { const f = h('input', { type: 'file', accept: 'image/*', style: 'display:none', oncancel: () => f.remove(), onchange: async () => { const file = f.files?.[0]; f.remove(); if (!file) return; try { const d = await shrink(file, 1024), id = 'p' + uid(); await imgPut(id, d); if (x.pic.id) x.pic.alts = [...picIds(x), id]; x.pic.id = id; save(); paint(); done?.(); } catch { api.toast('그림을 읽지 못했어요', 'err'); } } }); document.body.append(f); f.click(); };
   const picView = t => {
     const myB = !!t.me && D.board.posts.some(q => q === t || q.cmts.includes(t)), drop = () => { imgDel(picIds(t)); delete t.pic; save(); paint(); };   // 내 게시판 글 · 댓글은 사진을 통째로 뺄 수 있다
     if (t.pic?.mine || !t.pic?.desc) return imgGet(t.pic.id).then(u => u && viewPic(u, myB ? async () => { if (!(await api.confirm('이 사진을 뺄까요?', '빼기', true))) return false; drop(); } : null));
@@ -542,6 +548,7 @@ export function activate(api) {
       p.more = [0, 1].map(i => { const s = ai[i] || rnd(SHOTS.filter(s => !used.has(s[1]))) || rnd(SHOTS); used.add(s[1]); return { id: `${p.id}~m${i}`, by: p.id, cid: p.cid || '', portrait: true, shot: s[0], shotKo: s[1], pic: { desc: s[0], ko: s[1] }, open: false }; }); delete p.moreAI; }
     return p.more;
   };
+  const postPics = b => [...picIds(b), ...(b.cmts || []).flatMap(picIds)];   // 글 + 댓글 사진
   const allPics = p => [...picIds(p), ...(p.more || []).flatMap(picIds), ...(p.refId ? [p.refId] : [])];
   const openMore = async (p, x) => { if (x.open || !(await pay(PRICE.more, `${p.name}님 사진 더 보기`))) return; x.open = true; if (p.trueLook && x.id.endsWith('~m1')) p.saw = true; save(); paint(); if (canDraw() && !x.pic?.id) drawItem(x); };   // 불러온 카드는 사진이 이미 있다   // 그리다 실패해도 돌려주지 않는다 (다시 그리기는 무료)
   // 현대가 아닌데 종족을 안 적었으면 비워 두고(undefined) 다음 답장 때 묻는다
@@ -605,10 +612,10 @@ Reply ONLY JSON: {"people":[{"name":"","char":"","age":25,"gender":"m","cc":"kr"
         // 관심 없음 누른 사람은 다음 찾기 때 지운다 (방금 찾은 사람들 전까지 · 캐릭터는 나중에 다시 나올 수 있다)
         const gone = ppl().filter(p => p.st === 'pass' && p.bt !== bt); imgDel(gone.flatMap(allPics)); for (const p of gone) { goneAdd(p, 'pass'); delete D.ppl[p.id]; }
         for (const k of Object.keys(D.free)) if (!ppl().some(p => String(p.bt || 'old') === k)) delete D.free[k];
-        if (free) { const s = WAL().srch; if (s.day !== today()) { s.day = today(); s.n = 0; } s.n++; }
+        if (free && news.length) { const s = WAL().srch; if (s.day !== today()) { s.day = today(); s.n = 0; } s.n++; }
         if (news.length) { ui.reg = 'all'; ui.ci = Math.max(0, deckOf('all').findIndex(p => p.id === news[0].id)); }   // 새 카드는 전체 탭에서 바로
         save(); autoDraw(news, news.length);
-        if (!news.length) api.toast('새 사람이 안 왔어요. 다시 찾아 주세요', 'err');
+        if (!news.length) { api.toast('새 사람이 안 왔어요. 다시 찾아 주세요', 'err'); if (!free) earn(PRICE.search, '찾기 실패 돌려받음'); }
       });
     } catch (err) { api.toast('사람을 못 찾았어요: ' + (err?.message || err), 'err'); if (!free) inWorld(wid, () => earn(PRICE.search, '찾기 실패 돌려받음')); }
     finally { finding = false; paint(); }
@@ -855,7 +862,7 @@ ${last.map(m => `${m.from === 'me' ? 'USER' : 'YOU'}: ${m.gift ? `[sent a gift: 
     const rg = String(out.ring || '').toLowerCase();   // 반지 — 받으면 값만큼 호감(높을수록 덜), 거절해도 스파클은 안 돌아온다
     if (p.ring === 'wait' && (rg === 'yes' || rg === 'no')) { if (rg === 'no') { ringSet(p, c, ''); sys(c, `${p.name}님이 반지를 거절했어요`, `${p.name} turned down the user's ring`); } else { ringSet(p, c, 'yes'); const a1 = p.aff; p.aff = Math.min(100, p.aff + giftUp(p.aff, RING[Math.max(0, (p.ringN || 1) - 1)])); affLog(c, p.aff - a1, '💍 반지'); sys(c, `${p.name}님이 반지를 받았어요 💍`, `${p.name} accepted the user's ring — they exchanged rings`); } }
     const ms = (Array.isArray(out.msgs) ? out.msgs : []).filter(x => x?.text || x?.image).slice(0, 4);
-    if (out.ignore && !ms.length) { c.ignored = true; c.wait = c.msgs.filter(m => m.from === 'me').at(-1)?.ts || now; }
+    if (yes(out.ignore) && !ms.length) { c.ignored = true; c.wait = c.msgs.filter(m => m.from === 'me').at(-1)?.ts || now; }
     else { c.ignored = false; c.wait = 0; }
     applyFix(p, out, ms.map(x => x.text)); c.due = 0; c.rd = Math.max(c.rd || 0, now);
     const rl = String(out.real || '').toLowerCase(), r0 = p.real || p.wish; if (!fin && REAL[rl] && rl !== r0) { hLog(p, 'real', r0, rl); p.real = rl; }
@@ -877,7 +884,7 @@ ${last.map(m => `${m.from === 'me' ? 'USER' : 'YOU'}: ${m.gift ? `[sent a gift: 
       if (out.gift === 'ring') { if (ringMe(p)) { const m = { id: 't' + uid(), from: 'them', gift: 'ring', text: '', ts: now + 5000 }; c.msgs.push(m); p.ring = 'got'; p.ringT = (p.ringT || 0) + 1; p.ringMsg = m.id; noti('gift', `${p.name}님이 반지를 보냈어요 💍`, p.id); } }
       else if (GIFTS[out.gift]) { const g = GIFTS[out.gift]; c.msgs.push({ id: 't' + uid(), from: 'them', gift: out.gift, text: '', ts: now + 5000 }); earn(g[2], `${p.name}님 선물 ${g[0]}`); noti('gift', `${p.name}님이 ${g[1]} 선물을 보냈어요`, p.id); }
       const ad = String(out.adult || '').toLowerCase(); if (ADULT[ad] && ad !== adultOf(p)) { p.adult = ad; sys(c, `${p.name}님이 19금 배지를 ${ADULT[ad][0]} ${ADULT[ad][1]}로 바꿨어요`); }
-      if (out.report && p.st === 'match') {   // 상대가 나를 신고 → 나가고, 3번 쌓이면 30분 정지
+      if (yes(out.report) && p.st === 'match') {   // 상대가 나를 신고 → 나가고, 3번 쌓이면 30분 정지
         D.rep = (D.rep || 0) + 1; p.st = 'left'; ringSet(p, c, ''); sys(c, `${p.name}님이 나를 신고하고 대화방을 나갔어요 (신고 ${D.rep}/3)`, `${p.name} reported the user and left the chat`); noti('report', `${p.name}님이 나를 신고했어요 · ${D.rep}/3`, p.id);
         if (D.rep >= 3) { D.ban = Date.now() + BAN_MS; D.rep = 0; noti('report', '신고가 3번 쌓여 30분 동안 스파클을 쓸 수 없어요', ''); }
       }
@@ -1047,7 +1054,7 @@ Reply ONLY JSON: {"posts":[{"nick":"","gender":"m","cc":"","fl":"","from":"","pi
       if (!p.hot && now - p.ts < 3 * 864e5 && (p.likes + (p.my ? 1 : 0) >= HOT_L || p.cmts.length >= HOT_C)) { p.hot = now; noti('hot', `🔥 「${clip(p.ko?.title || p.title, 24)}」 글이 Hot 게시물이 됐어요`, '', p.id); } }
     for (const p of L) if (p.me && p.poll && !p.poll.done && (!only || only.has(p.id))) { const o = p.poll; if (!o.opts.some(x => x.n)) o.opts.forEach(x => { x.n = Math.round(Math.random() * (p.likes / 2 + 8)); }); o.done = true; noti('cmt', `내 투표 「${clip(p.title, 24)}」 결과가 나왔어요`, '', p.id); }
     if (got) D.board.sc = D.board.gn + 5 + Math.floor(Math.random() * 6);
-    if (L.length > 200) { const gone = L.splice(200); imgDel(gone.flatMap(picIds)); }
+    if (L.length > 200) { const gone = L.splice(200); imgDel(gone.flatMap(postPics)); }
     const x = dm && out.dm, dms = (Array.isArray(x?.msgs) ? x.msgs : []).filter(m => m?.text || m?.image).slice(0, 3);
     if (dms.length) {   // 게시판 사람이 먼저 보내는 블라인드 쪽지 (가끔 대놓고 19금 사진을 보내는 미친놈도)
       const on = String(x.on || '').replace(/[[\]]/g, ''), mp = L.find(p => p.me && p.id === on), hit = L.flatMap(p => p.cmts.filter(c => c.me && c.id === on).map(c => [p, c]))[0];
@@ -1097,7 +1104,7 @@ ${n.msgs.filter(m => m.from !== 'sys').slice(-24).map(m => `${m.from === 'me' ? 
         if (n.ask === 'me' && rv === 'accept') { n.msgs.push({ id: 'z' + uid(), from: 'sys', text: '상대가 프로필 공개에 동의했어요!', ts: now + 5000 }); reveal(n); }
         else if (n.ask === 'me' && rv === 'decline') { n.ask = ''; n.msgs.push({ id: 'z' + uid(), from: 'sys', text: '상대가 아직은 공개하기 싫대요', ts: now + 5000 }); }
         else if (!n.ask && rv === 'ask') { n.ask = 'them'; n.msgs.push({ id: 'z' + uid(), from: 'sys', text: '상대가 프로필을 서로 공개하자고 해요', ts: now + 5000 }); }
-        if (out.leave && !plea) { n.st = 'closed'; n.msgs.push({ id: 'z' + uid(), from: 'sys', text: '상대가 쪽지를 끝냈어요', ts: now + 6000 }); }
+        if (yes(out.leave) && !plea) { n.st = 'closed'; n.msgs.push({ id: 'z' + uid(), from: 'sys', text: '상대가 쪽지를 끝냈어요', ts: now + 6000 }); }
         if (ui.view?.t === 'note' && ui.view.id === id) seenAll(n); save(); autoDraw(news); badge();
       });
     } catch (err) { api.toast('쪽지 답을 못 받았어요: ' + (err?.message || err), 'err'); }
@@ -1106,6 +1113,7 @@ ${n.msgs.filter(m => m.from !== 'sys').slice(-24).map(m => `${m.from === 'me' ? 
   const noteSend = async (id, text, pic, photos = []) => { const n = D.notes[id]; if (!n || n.st !== 'open' || n.blk) return; if (turnsLeft(n) <= 0) { api.toast('무료 쪽지가 끝났어요. 턴을 늘려 주세요'); return; } n.msgs.push(...myMsgs(text, pic)); n.my = (n.my || 0) + 1; n.readAt = Date.now(); save(); paint(); await noteReply(id, photos); };
   // 공개: 연결된 사람이 없으면 쪽지 대화로 그 사람 프로필을 만든다 → 매칭 · 쪽지 내용을 대화방으로
   const reveal = async n => {
+    if (n.st === 'revealing' || n.st === 'revealed') return;
     n.st = 'revealing'; save(); paint(); const wid = DID;
     try {
       let p = n.pid && D.ppl[n.pid];
@@ -1135,7 +1143,7 @@ ${n.msgs.filter(m => m.from !== 'sys').slice(-24).map(m => `${m.from === 'me' ? 
     const t = dTot(p), d = String(out.date || '').toLowerCase(), pay = +out.datePay >= t ? t : half(t);
     if (c.dAsk?.st === 'ask' && d === 'accept') { c.dAsk = { st: 'ok', pay }; noti('date', `${p.name}님이 데이트를 수락했어요`, p.id); sys(c, `${p.name}님이 데이트를 수락했어요${pay >= t ? ` · ${t} 스파클을 다 낸대요` : ` · 내 몫 ${t - pay} 스파클`}`, `${p.name} said yes to a date`); }
     else if (c.dAsk?.st === 'ask' && d === 'decline') { delete c.dAsk; sys(c, `${p.name}님이 아직은 만나기 싫대요`, `${p.name} turned down a date for now`); }
-    else if (!c.dAsk && out.dateAsk && p.st === 'match' && !dateCur(p.id)) { c.dAsk = { st: 'them', pay }; noti('date', `${p.name}님이 실제로 만나재요`, p.id); sys(c, `${p.name}님이 실제로 만나재요 ⚡${pay >= t ? ` · ${t} 스파클을 다 낸대요` : ''}`, `${p.name} asked the user out on a date`); }
+    else if (!c.dAsk && yes(out.dateAsk) && p.st === 'match' && !dateCur(p.id)) { c.dAsk = { st: 'them', pay }; noti('date', `${p.name}님이 실제로 만나재요`, p.id); sys(c, `${p.name}님이 실제로 만나재요 ⚡${pay >= t ? ` · ${t} 스파클을 다 낸대요` : ''}`, `${p.name} asked the user out on a date`); }
   };
   const askDate = id => { const c = D.chats[id]; if (!c || c.dAsk || dateCur(id)) return; c.dAsk = { st: 'ask' }; c.msgs.push({ id: 'm' + uid(), from: 'me', text: '', mis: `the user asks you on a date in a Sparkle date space (${dTot(D.ppl[id])} sparkles in total)`, sysText: '데이트 신청 💌', ts: Date.now() }); c.my = (c.my || 0) + 1; save(); paint(); reply(id); };
 
@@ -1217,7 +1225,7 @@ ${dateRecent(x).map(e => `${e.from === 'me' ? 'USER' : e.from === 'sys' ? 'NOTE'
     const e = String(out.extend || '').toLowerCase();
     if (e === 'pay') { x.mins += 60; x.ext = null; x.log.push({ id: 'z' + uid(), from: 'sys', segs: [{ n: `⏳ ${p.name}님이 ${PRICE.ext} 스파클을 내고 1시간 연장했어요` }], ts: Date.now() }); }
     else if (e === 'split' || e === 'ask') x.ext = { mine: e === 'split' ? Math.ceil(PRICE.ext / 2) : PRICE.ext };   // 반씩이면 1
-    if (out.leave || p.aff <= 0) { x.log.push({ id: 'z' + uid(), from: 'sys', segs: [{ n: `${p.name}님이 공간을 떠났어요` }], ts: Date.now() }); x.st = 'over'; x.gone = true; }
+    if (yes(out.leave) || p.aff <= 0) { x.log.push({ id: 'z' + uid(), from: 'sys', segs: [{ n: `${p.name}님이 공간을 떠났어요` }], ts: Date.now() }); x.st = 'over'; x.gone = true; }
     else if (dateLeft(x) <= 0 && !(x.bonus > 0)) { x.st = 'over'; x.log.push({ id: 'z' + uid(), from: 'sys', segs: [{ n: '⌛ 시간이 다 됐어요 · 공간이 흐려지기 시작해요' }], ts: Date.now() }); }
     save(); if (!root || ui.view?.t !== 'date' || ui.view.id !== p.id) flash(`💞 ${p.name}님과의 데이트가 이어졌어요`);
     dateDigest(p, x); const dc = D.cfg.date; if (ent?.ill && canDraw() && (dc.illAuto === 'every' || dc.illAuto === 'scene' && ent.ill.draw)) drawIll(p.id, ent);
@@ -1315,7 +1323,7 @@ ${dateRecent(x).map(e => `${e.from === 'me' ? 'USER' : e.from === 'sys' ? 'NOTE'
     return tabs.length < 2 ? null : h('div.spk-wtabs', h('div.spk-regs.spk-rk-' + k, ...tabs.map(x => h('button.spk-reg' + (t === x ? '.spk-on' : ''), { type: 'button', onclick: () => setv(x) }, U(wName(x))))),
       subs.length > 2 ? h('div.spk-regs.spk-subs.spk-rk-' + k, ...subs.map(x => h('button.spk-sub' + (s2 === x ? '.spk-on' : ''), { type: 'button', onclick: () => setv(x === 'all' ? t : `${t}:${x}`) }, U(wName(x))))) : null);
   };
-  const empty = (ic, t, sub, ...more) => h('div.spk-empty', h('div.spk-eic', icon(ic, 34)), h('b', U(t)), sub ? h('small', U(sub)) : null, ...more);
+  const empty = (ic, t, sub, ...more) => h('div.spk-empty', h('div.spk-eic', icon(ic, 34)), h('b', U(t)), sub ? h('small', typeof sub === 'string' ? U(sub) : sub) : null, ...more);
   const spin = t => h('div.spk-busy', h('span.spk-dot'), h('span.spk-dot'), h('span.spk-dot'), t ? h('small', U(t)) : null);
   const pill = () => pressable(h('button.spk-wal', { type: 'button', title: '내 스파클' }, icon('sparkle-fill', 14), h('b', String(WAL().n))), () => { ui.mtab = 'wal'; tab('me'); }, () => api.modal({ title: '✨스파클 치트키✨', body: h('p.spk-tx', '스파클 100개를 받을까요?'), actions: [{ label: '취소' }, { label: '받기', cls: 'primary', onclick: () => { earn(100, '스파클 치트키'); paint(); } }] }));   // 꾹 누르면 치트키
   const field = (label, el, sub) => h('label.spk-f', h('span', label, sub ? h('small', U(sub)) : null), el);
@@ -1698,7 +1706,7 @@ ${dateRecent(x).map(e => `${e.from === 'me' ? 'USER' : e.from === 'sys' ? 'NOTE'
     D.chats[id] && (p.st === 'match' || canFeather(p)) ? ['magic-wand', '아이템', () => itemMenu(id)] : null,
     D.chats[id] ? ['bookmark-simple', '기억', () => memView(id)] : null,
     ['flag', '신고', () => reportP(id)], ['trash', '매칭 삭제', () => unmatch(id)]]); };
-  const upload = send => { const f = h('input', { type: 'file', accept: 'image/*', style: 'display:none', onchange: async () => { const file = f.files?.[0]; f.remove(); if (!file) return; try { const data = await shrink(file), id = 'p' + uid(); await imgPut(id, data); send({ id, mine: true, desc: 'a photo' }, [data]); } catch (err) { api.toast('사진을 못 읽었어요: ' + (err?.message || err), 'err'); } } }); document.body.append(f); f.click(); };
+  const upload = send => { const f = h('input', { type: 'file', accept: 'image/*', style: 'display:none', oncancel: () => f.remove(), onchange: async () => { const file = f.files?.[0]; f.remove(); if (!file) return; try { const data = await shrink(file), id = 'p' + uid(); await imgPut(id, data); send({ id, mine: true, desc: 'a photo' }, [data]); } catch (err) { api.toast('사진을 못 읽었어요: ' + (err?.message || err), 'err'); } } }); document.body.append(f); f.click(); };
   // 게시판 글 · 댓글 사진: 올리기 · 그려서 붙이기 (내가 나온 사진이면 내 외형 태그 · 레퍼런스)
   const pickPic = done => { const dr = hasIll() && D.cfg.pics !== 'text', ta = h('textarea.spk-in', { rows: 3, placeholder: '어떤 사진인지 (예: 한강에서 찍은 노을 셀카)' }); let sf = false;
     const md = api.modal({ title: '사진 붙이기', body: h('div.spk-form', ta, tog('내가 나온 사진', sf, v => { sf = v; }, '켜면 내 외형 태그와 레퍼런스를 같이 써요'), h('small.spk-dim', dr ? '붙인 뒤 그려요. 다시 그리기 · 저장 · 지우기는 사진을 꾹 눌러서 해요' : '그림 없이 설명으로 붙여요')),
@@ -1978,7 +1986,7 @@ Reply ONLY JSON: {"days":[{"day":"","text":""}]}`, out => { const L = (Array.isA
       api.toast(`카드 ${files.length}장을 저장했어요`);
     } catch (e) { api.toast('카드를 못 만들었어요: ' + (e?.message || e), 'err'); }
   };
-  const shareIn = () => { const f = h('input', { type: 'file', accept: '.png,.zip,image/png,application/zip', multiple: true, style: 'display:none', onchange: async () => {
+  const shareIn = () => { const f = h('input', { type: 'file', accept: '.png,.zip,image/png,application/zip', multiple: true, style: 'display:none', oncancel: () => f.remove(), onchange: async () => {
     const fs = [...(f.files || [])]; f.remove(); if (!fs.length) return; const r = { ok: 0, dup: 0, bad: 0 };
     for (const file of fs) { try { const buf = await file.arrayBuffer(), u8 = new Uint8Array(buf), L = u8[0] === 0x50 && u8[1] === 0x4b ? (await unzip(buf)).filter(z => /\.png$/i.test(z.name) && !/(^|\/)(__MACOSX|\.)/.test(z.name)).map(z => z.data) : [u8]; if (!L.length) r.bad++; for (const x of L) r[await takeCard(x)]++; } catch { r.bad++; } }
     if (r.ok) { save(); ui.reg = 'all'; ui.ci = 0; tab('meet'); }
@@ -2224,7 +2232,7 @@ Reply ONLY JSON: {"description":"","personality":"","scenario":"","first_mes":""
     const camC = () => pickPic(pic => { if (cp?.pic?.mine) imgDel([cp.pic.id]); ui.cpic = { at: p.id, pic, t: ci.value }; paint(); });
     return h('div.spk-pview',
       h('div.spk-sec',
-        h('div.spk-cwho', h('b', U(p.me ? myNick() : p.nick)), h('small.spk-dim', U(`${p.gender === 'f' ? '여' : '남'} ${bflag(p)} · ${ago(p.ts)}`)), h('span.spk-sp'), isHot(p) ? hotB() : null, h('button.spk-lnk', { type: 'button', title: '지우기', onclick: async () => { if (!(await api.confirm(p.me ? '내 글을 지울까요?' : '이 글을 지울까요? 댓글과 사진도 같이 지워져요', '지우기', true))) return; imgDel(picIds(p)); D.board.posts = D.board.posts.filter(x => x !== p); save(); back(); } }, icon('trash', 15))),
+        h('div.spk-cwho', h('b', U(p.me ? myNick() : p.nick)), h('small.spk-dim', U(`${p.gender === 'f' ? '여' : '남'} ${bflag(p)} · ${ago(p.ts)}`)), h('span.spk-sp'), isHot(p) ? hotB() : null, h('button.spk-lnk', { type: 'button', title: '지우기', onclick: async () => { if (!(await api.confirm(p.me ? '내 글을 지울까요?' : '이 글을 지울까요? 댓글과 사진도 같이 지워져요', '지우기', true))) return; imgDel(postPics(p)); D.board.posts = D.board.posts.filter(x => x !== p); save(); back(); } }, icon('trash', 15))),
         bHead(p), tx('pt' + p.id, p.title, p.ko?.title, 'h3.spk-ptitle'), tx('px' + p.id, p.text, p.ko?.text, 'p.spk-tx'),
         p.pic ? picEl(p) : null, pollEl(p),
         h('div.spk-row0', h('div.spk-ld', h('button.spk-btn.spk-sm' + (p.my ? '.spk-liked' : ''), { type: 'button', title: '추천', disabled: p.me, onclick: () => { p.my = !p.my; if (p.my) p.myd = false; save(); paint(); } }, icon(p.my ? 'heart-fill' : 'heart', 15), String(p.likes + (p.my ? 1 : 0))), h('button.spk-btn.spk-sm' + (p.myd ? '.spk-disl' : ''), { type: 'button', title: '비추', disabled: p.me, onclick: () => { p.myd = !p.myd; if (p.myd) p.my = false; save(); paint(); } }, icon('heart-break', 15), String(disN(p)))),
@@ -2301,7 +2309,7 @@ Reply ONLY JSON: {"description":"","personality":"","scenario":"","first_mes":""
     return h('div.spk-sec.spk-gal', h('div.spk-row0.spk-wrap', seg('gv', '', '모든 사진'), seg('gv', 'ppl', '사람별'), h('span.spk-sp'), seg('gf', '', '모두'), seg('gf', 'like', '좋아요 · 매칭만')),
       h('div.spk-row0.spk-wrap', seg('gs', '', '최근순'), seg('gs', 'name', '이름순')),
       !all.length ? empty('images', '아직 사진이 없어요', '그리거나 주고받은 사진이 여기 모여요')
-        : ui.gv === 'ppl' ? h('div.spk-ggrid', me.length ? galTile({ ...me[0], alb: 'me' }, '나', me.length - 1) : null, ...G.map(g => galTile({ ...(g.L.find(it => it.x === g.p && it.id === g.p.pic.id) || g.L[0]), alb: g.p.id }, g.p.name, g.L.length - 1)))
+        : ui.gv === 'ppl' ? h('div.spk-ggrid', me.length ? galTile({ ...me[0], alb: 'me' }, '나', me.length - 1) : null, ...G.map(g => galTile({ ...(g.L.find(it => it.x === g.p && it.id === g.p.pic?.id) || g.L[0]), alb: g.p.id }, g.p.name, g.L.length - 1)))
           : h('div.spk-ggrid', ...all.map(it => galTile(it))),
       any ? h('div.spk-row0.spk-wrap.spk-gdel', h('button.spk-btn.spk-sm', { type: 'button', onclick: () => galWipe(false) }, icon('trash', 14), '매칭 안 된 상대 사진 삭제'), h('button.spk-btn.spk-sm.spk-danger', { type: 'button', onclick: () => galWipe(true) }, icon('trash', 14), '전체 삭제')) : null);
   };
@@ -2406,7 +2414,7 @@ Reply ONLY JSON: {"description":"","personality":"","scenario":"","first_mes":""
         hd('스파클 받기'),
         it('글 쓰기', '+', c(POST_GAIN), ` (하루 ${POST_MAX}번)`),
         it('내 글 댓글', '하나에 +', c(1)),
-        it('내 글 좋아요', '10개마다 +', c(2))],
+        it('내 글 좋아요', '30개마다 +', c(3))],
       me: () => [hd('나'),
         it('프로필', '상대에게 보이는 내 카드예요. 고치기에서 사진, 소개, 성격, 19금 배지를 바꿔요. 나에게 스파크한 사람도 여기서 보여요.'),
         it('갤러리', '스파클에서 받거나 그린 사진이 모여요.'),
@@ -2505,7 +2513,7 @@ Reply ONLY JSON: {"description":"","personality":"","scenario":"","first_mes":""
       members().length ? h('details.spk-sec.spk-fold', h('summary', h('h4', icon('users', 16), '스파클을 쓰는 캐릭터')), h('small.spk-dim', '고른 캐릭터만 나와요 · 자만추: 가끔 우연히 만나요 · 지명: 다음 찾기에 바로 나와요 (나오면 자만추로 바뀌어요)'),
         ...members().filter(id => CHR[D.chr[id]]).map(id => field(h('span', charById(id)?.name || '?', worldsOf(id)[0] ? h('small', U(worldsOf(id).map(w => w.name).join(' · '))) : null), h('div.spk-row0', sel(Object.fromEntries(Object.entries(CHR).map(([k, v]) => [k, v[0]])), D.chr[id], v => { D.chr[id] = v; save(); }), h('button.spk-btn.spk-sm.spk-danger', { type: 'button', onclick: () => { delete D.chr[id]; save(); paint(); } }, '빼기')))),
         members().some(id => !CHR[D.chr[id]]) ? h('button.spk-btn.spk-sm', { type: 'button', onclick: pickChars }, icon('plus', 14), '캐릭터 추가') : null) : null,
-      h('div.spk-sec', h('button.spk-btn.spk-danger', { type: 'button', onclick: async () => { if (!(await api.confirm('스파클 기록을 모두 지울까요? (사람 · 대화 · 게시판 · 스파클 · 내 프로필)', '모두 지우기', true))) return; const w = D, ids = [...Object.values(w.chats), ...Object.values(w.notes)].flatMap(c => c.msgs).concat(w.board.posts).flatMap(picIds).concat(Object.values(w.ppl).flatMap(allPics), w.me.avId, w.me.refId, (w.me.more || []).map(o => o?.id), Object.values(w.dates || {}).flatMap(d => [d.cur?.bg, ...d.past.map(x => x.bg)])); imgDel(ids); D = fresh(); applyLists(); save(); ui.view = null; ui.stack = []; tab('meet'); } }, icon('trash', 15), '스파클 기록 모두 지우기'))));
+      h('div.spk-sec', h('button.spk-btn.spk-danger', { type: 'button', onclick: async () => { if (!(await api.confirm('스파클 기록을 모두 지울까요? (사람 · 대화 · 게시판 · 스파클 · 내 프로필)', '모두 지우기', true))) return; const w = D, ids = [...Object.values(w.chats), ...Object.values(w.notes)].flatMap(c => c.msgs).flatMap(picIds).concat(w.board.posts.flatMap(postPics), Object.values(w.ppl).flatMap(allPics), w.me.avId, w.me.refId, (w.me.more || []).map(o => o?.id), Object.values(w.dates || {}).flatMap(d => [d.cur, ...d.past].filter(Boolean).flatMap(x => [x.bg, ...(x.bgOld || []), ...(x.log || []).flatMap(e => (e.pics || []).map(q => q.id))]))); imgDel(ids); D = fresh(); applyLists(); save(); ui.view = null; ui.stack = []; tab('meet'); } }, icon('trash', 15), '스파클 기록 모두 지우기'))));
   };
 
   // 아이템 상점
@@ -2687,7 +2695,7 @@ Reply ONLY JSON: {"description":"","personality":"","scenario":"","first_mes":""
   /* 목록 */
   .spk-list { display: flex; flex-direction: column; }
   .spk-row { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--text); font: inherit; text-align: left; flex-wrap: nowrap; width: 100%; }
-  .spk-rmain { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; } .spk-rtop { display: flex; align-items: center; gap: 6px; } .spk-rtop b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .spk-rmain { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; } .spk-rtop { display: flex; align-items: center; gap: 6px; } .spk-rtop b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .spk-rtop > small { flex: none; white-space: nowrap; }
   .spk-rsub { display: flex; align-items: center; gap: 6px; color: var(--dim); font-size: .88em; } .spk-rsub span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .spk-rsub .spk-n { position: static; }
   /* 대화방 */
   .spk-thd { display: flex; align-items: center; gap: 9px; min-width: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; padding: 0; } .spk-thd > div { display: flex; flex-direction: column; min-width: 0; } .spk-thd b, .spk-thd small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
