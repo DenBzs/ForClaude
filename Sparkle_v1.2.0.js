@@ -476,15 +476,15 @@ export function activate(api) {
     T('기억 압축', () => ask(`Condense these memory notes about ${name} and the user (a relationship on Sparkle, a dating app) into short English bullet lines, at most 2500 characters. Keep every key event with its date (first talk, confessions, rings, dates, fights and making up, secrets revealed, promises) and how they feel now; drop small talk; merge quiet days into ranges like "2026-12-01~12-05:". Reply with only the notes.`, old, 1500))
       .then(raw => { const t = String(raw || '').replace(/^```\w*\n?|```$/g, '').trim(), cur = c.sum.split('\n'); if (!t || cur.slice(0, k).join('\n') !== old) throw new Error('skip'); c.sum = [t, ...cur.slice(k)].join('\n'); save(); })
       .catch(err => { console.warn('[dream-sparkle] memory squash', err); if (c.sum.length > MEM_MAX) { c.sum = c.sum.slice(-MEM_MAX); save(); } }).finally(() => squashing.delete(c)); };
-  const memLine = (m, name) => m.from === 'sys' ? `(${m.mem})` : `${m.from === 'me' ? userName() : name}: ${m.gift ? `[gift: ${GIFTS[m.gift]?.[3]}] ` : ''}${m.post ? `[board post: ${m.post.t}] ` : ''}${clip(m.text, 220)}${m.pic ? ` [photo: ${clip(m.pic.ko || m.pic.desc, 60)}]` : ''}${m.mis ? ` [${m.mis}]` : ''}`;
+  const memLine = (m, name, me = userName()) => m.from === 'sys' ? `(${m.mem})` : `${m.from === 'me' ? me : name}: ${m.gift ? `[gift: ${GIFTS[m.gift]?.[3]}] ` : ''}${m.post ? `[board post: ${m.post.t}] ` : ''}${clip(m.text, 220)}${m.pic ? ` [photo: ${clip(m.pic.ko || m.pic.desc, 60)}]` : ''}${m.mis ? ` [${m.mis}]` : ''}`;
   const memNew = (key, c) => { const at = D.memAt[key] || 0; return c.msgs.filter(m => m.ts > at && (m.from !== 'sys' || m.mem)); };
-  const digest = (key, name, c, force = false) => {
+  const digest = (key, name, c, force = false, me = '') => {   // me: 익명 쪽지에서 쓰는 내 닉네임 (실명은 넣지 않는다)
     if ((!D.cfg.memOn && !force) || memBusy) return;
     const un = memNew(key, c), nn = un.filter(m => m.from !== 'sys'); if (force ? !nn.length : nn.length < 40) return;
     const chunk = force ? un : un.slice(0, un.indexOf(nn[29]) + 1), upTo = chunk.at(-1).ts, p = D.ppl[key], H = WM(), day = ts => H ? H.day(ts) : new Date(ts - 5 * 36e5).toISOString().slice(0, 10); memBusy = true;
     const byDay = new Map(); for (const m of chunk) { const k = day(m.ts); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(m); }
-    const body = [...byDay].map(([k, l]) => `## ${k}\n${l.map(m => memLine(m, name)).join('\n')}`).join('\n\n');
-    return T('대화 기억', () => ask(`You write memory notes from a chat on Sparkle, a dating app, between the user (${realName()}, who goes by "${userName()}" on Sparkle) and ${name}. Lines in (parentheses) are app events. Focus on the big moments and how each one changed things between them: the first talk, confessions, gifts and rings, dates, fights and making up, secrets or identities revealed, promises and plans, missions. Small talk gets a few words at most. One note per day heading below, English, short bullet lines, at most 700 characters per day (a quiet day can be one line). Reply ONLY JSON: {"notes":{"YYYY-MM-DD":"…"}}`, body, 2000))
+    const body = [...byDay].map(([k, l]) => `## ${k}\n${l.map(m => memLine(m, name, me || undefined)).join('\n')}`).join('\n\n');
+    return T('대화 기억', () => ask(`You write memory notes from a chat on Sparkle, a dating app, between the user (${me ? `anonymous blind notes, nickname "${me}"; never write any other name for the user` : `${realName()}, who goes by "${userName()}" on Sparkle`}) and ${name}. Lines in (parentheses) are app events. Focus on the big moments and how each one changed things between them: the first talk, confessions, gifts and rings, dates, fights and making up, secrets or identities revealed, promises and plans, missions. Small talk gets a few words at most. One note per day heading below, English, short bullet lines, at most 700 characters per day (a quiet day can be one line). Reply ONLY JSON: {"notes":{"YYYY-MM-DD":"…"}}`, body, 2000))
       .then(raw => { const j = json(raw), lines = [];
         for (const [k, l] of byDay) { const t = String(j?.notes?.[k] || '').trim(); if (!t || t === '-') continue; lines.push(`${k}: ${t}`);
           if (H && p?.cid) for (const w of worldsOf(p.cid)) { try { H.add(w.id, 'dream-sparkle', `스파클 ${name}`, clip(t, 1400), [p.cid], l.at(-1).ts, { day: k, src: { k: key, from: l[0].ts, to: l.at(-1).ts } }); } catch (err) { console.warn('[dream-sparkle] world memory', err); } } }
@@ -1090,8 +1090,8 @@ ${HEAT[p ? heatOf(p) : D.cfg.heat === 'mix' ? (n.heat ||= pickHeat()) : D.cfg.he
 - ${SAFE}
 Reply ONLY JSON: {"msgs":[{"text":"","ko":"","image":"","imageKo":"","self":false}],${p || n.tags ? '' : '"tags":"",'}"aff":0,"reveal":"","leave":false}
 
-## Chat so far
-${n.msgs.filter(m => m.from !== 'sys').slice(-24).map(m => `${m.from === 'me' ? 'USER' : 'YOU'}: ${m.text}${m.pic ? ` [photo: ${clip(m.pic.desc, 80)}]` : ''}`).join('\n') || '(nothing yet)'}`; };
+${D.cfg.memOn && n.sum ? `## Earlier in these notes (summary)\n${n.sum}\n\n` : ''}## Chat so far
+${(L => { const un = L.filter(m => m.ts > (D.memAt[n.id] || 0)); return D.cfg.memOn && un.length > 24 ? un.slice(-40) : L.slice(-24); })(n.msgs.filter(m => m.from !== 'sys')).map(m => `${m.from === 'me' ? 'USER' : 'YOU'}: ${m.text}${m.pic ? ` [photo: ${clip(m.pic.desc, 80)}]` : ''}`).join('\n') || '(nothing yet)'}`; };
   const noteReply = async (id, photos = [], plea = false) => {   // plea: 내가 막은 쪽지 상대의 최후의 메시지
     const n = D.notes[id]; if (!n || busy.has(id) || n.st !== 'open' || (n.blk && !plea)) return; busy.add(id); paint(); const wid = DID;
     try {
@@ -1105,7 +1105,7 @@ ${n.msgs.filter(m => m.from !== 'sys').slice(-24).map(m => `${m.from === 'me' ? 
         else if (n.ask === 'me' && rv === 'decline') { n.ask = ''; n.msgs.push({ id: 'z' + uid(), from: 'sys', text: '상대가 아직은 공개하기 싫대요', ts: now + 5000 }); }
         else if (!n.ask && rv === 'ask') { n.ask = 'them'; n.msgs.push({ id: 'z' + uid(), from: 'sys', text: '상대가 프로필을 서로 공개하자고 해요', ts: now + 5000 }); }
         if (yes(out.leave) && !plea) { n.st = 'closed'; n.msgs.push({ id: 'z' + uid(), from: 'sys', text: '상대가 쪽지를 끝냈어요', ts: now + 6000 }); }
-        if (ui.view?.t === 'note' && ui.view.id === id) seenAll(n); save(); autoDraw(news); badge();
+        if (ui.view?.t === 'note' && ui.view.id === id) seenAll(n); save(); autoDraw(news); badge(); digest(id, n.nick, n, false, myNick());   // 쪽지도 길어지면 요약
       });
     } catch (err) { api.toast('쪽지 답을 못 받았어요: ' + (err?.message || err), 'err'); }
     finally { busy.delete(id); paint(); }
@@ -1124,6 +1124,7 @@ ${n.msgs.filter(m => m.from !== 'sys').slice(-24).map(m => `${m.from === 'me' ? 
       inWorld(wid, () => {
         D.ppl[p.id] = portrait(p); p.aff = n.aff ?? p.aff; n.pid = p.id; n.st = 'revealed'; if (n.refId) { if (p.refId) imgDel([p.refId]); p.refId = n.refId; p.refSrc = n.refSrc; delete n.refId; delete n.refSrc; }   // 쪽지에서 고른 레퍼런스
         const c = D.chats[p.id] ||= { msgs: [], my: 0, extra: 0, unl: false, mis: {}, readAt: 0 };
+        if (n.sum) { if (!c.msgs.length && !D.memAt[p.id]) D.memAt[p.id] = D.memAt[n.id] || 0; memPut(c, n.sum.split('\n').map(t => `(blind notes) ${t}`), p.name); }   // 쪽지 기억도 그대로 이어 간다
         c.msgs.unshift(...n.msgs.map(m => ({ ...m, id: m.id + 'r', ...(m.pic && m.from === 'them' ? { by: p.id } : {}) })), { id: 'z' + uid(), from: 'sys', text: `블라인드 쪽지 「${n.nick}」 → 프로필을 공개했어요`, ts: Date.now() }); c.my = Math.max(c.my || 0, n.my || 0); c.extra = Math.max(c.extra || 0, n.extra || 0); c.unl = c.unl || n.unl;
         p.st = 'match'; p.mAt = Date.now(); p.likesMe = true; save(); flash(`⚡ ${n.nick}님은 ${p.name}님이었어요!`); badge(); autoDraw([p]);
       });
@@ -2397,7 +2398,7 @@ Reply ONLY JSON: {"description":"","personality":"","scenario":"","first_mes":""
         it('신고', '그 사람과의 대화, 사진, 데이트 기록이 모두 지워지고 다시는 만나지 않아요. 되돌릴 수 없어요.'),
         it('내가 신고당하면', `상대가 대화방을 나가요. 3번 쌓이면 ${BAN_MS / 6e4}분 동안 스파클을 쓸 수 없어요.`),
         hd('블라인드 쪽지'),
-        it('쪽지', '게시판 글이나 댓글의 ✉로 보내요. 누군지 모르는 채로 주고받다가, 서로 동의하면 프로필이 공개되고 매칭 대화로 옮겨 가요. 쪽지에서는 데이트를 할 수 없어요. 만나고 싶으면 프로필을 공개한 뒤 매칭 대화의 + 버튼에서 데이트를 신청해요. 상대가 보낸 사진을 꾹 눌러 「프로필 레퍼런스로 쓰기」를 하면 그 사람 사진을 그릴 때 같이 써요. 공개한 뒤 프로필 고치기에서 해제해요.')],
+        it('쪽지', '게시판 글이나 댓글의 ✉로 보내요. 누군지 모르는 채로 주고받다가, 서로 동의하면 프로필이 공개되고 매칭 대화로 옮겨 가요. 쪽지에서는 데이트를 할 수 없어요. 만나고 싶으면 프로필을 공개한 뒤 매칭 대화의 + 버튼에서 데이트를 신청해요. 쪽지가 길어지면 대화 기억처럼 요약해 두고, 공개하면 그 기억도 매칭 대화로 이어져요. 상대가 보낸 사진을 꾹 눌러 「프로필 레퍼런스로 쓰기」를 하면 그 사람 사진을 그릴 때 같이 써요. 공개한 뒤 프로필 고치기에서 해제해요.')],
       board: () => [hd('게시판'),
         it('탭', '글 종류마다 탭이 있어요(구해요 · 썰 · 19 · 질문 · 폭로). 투표 글은 어느 탭에나 올라와요. 탭에서 새 글을 받으면 그 종류 글이 주로 와요. 🌐 버튼으로 세계를 여러 개 골라요.'),
         it('비추', '글 밑 깨진 하트예요. 추천과 비추는 하나만 골라요.'),
