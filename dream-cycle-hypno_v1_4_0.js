@@ -3,7 +3,7 @@
 // 기록은 대화방마다 확장 저장소에 남는다 (앱 데이터 · 드림 월드는 건드리지 않는다). 날짜는 그 방의 이야기 시계, 없으면 오늘.
 // 주기는 방마다 스토리 · 실제 모드를 고른다. 실제 기록은 한 벌을 모든 방이 같이 보고 날짜는 늘 현실 날짜다.
 export const manifest = {
-  id: 'dream-cycle-hypno', name: '주기 · 최면', version: '1.3.0', author: 'Z',
+  id: 'dream-cycle-hypno', name: '주기 · 최면', version: '1.4.0', author: 'Z',
   description: '대화방 서랍에 주기(생리 · 배란 · 오메가 히트) 칸과 최면 칸을 더한다. 방마다 따로 켜고, 켜 두면 캐릭터가 알고 반응한다.',
 };
 
@@ -675,7 +675,8 @@ export function activate(api) {
   };
 
   // ════════════════════════ 최면 ════════════════════════
-  // y = { on, res:{캐릭터 id:{ r 'low'|'mid'|'high', why }}, list:[{ id, cid, by 'me'|'them', lv 1~3, pct }], sel, lv, dir, decay, alone, rel:[{ cid, by }], seen:[메시지 id] }
+  // y = { on, res:{캐릭터 id:{ r 'low'|'mid'|'high', why }}, list:[{ id, cid, by 'me'|'them', lv 1~3, pct }], sel, lv, dir, decay, alone, rel:[{ cid, by }], seen:[메시지 id],
+  //       woke:[내 최면에서 깨어난 캐릭터 id], sug:{캐릭터 id:[{ id, t 암시, w 트리거 단어, on }]}, mem:{캐릭터 id: 깨어난 뒤 기억}, tag:{캐릭터 id: 여러 명 카드에서 대상 이름}, tm: 트리거를 마지막으로 본 내 메시지 id }
   const hyp = (chat, make) => {
     const r = room(chat.id, make); if (!r) return null;
     let y = r.y; if (!y || typeof y !== 'object') { if (!make) return null; y = r.y = {}; }
@@ -691,6 +692,11 @@ export function activate(api) {
     y.hcut = !!y.hcut || y.hist.length > HIST_MAX; y.hist = y.hist.slice(-HIST_MAX);
     y.pre = Array.isArray(y.pre) && typeof y.pre[0] === 'string' && obj(y.pre[1]) && Array.isArray(y.pre[1].list) && Array.isArray(y.pre[1].rel) ? y.pre.slice(0, 2) : null;
     if (!y.hist.length && y.list.length) y.hist.push(['', { list: dup(y.list), rel: [] }]);   // 1.0.0 때 건 최면: 표시가 없어서 분기점 앞 상태로 본다
+    y.woke = (Array.isArray(y.woke) ? y.woke : []).filter(x => typeof x === 'string');
+    y.sug = Object.fromEntries(Object.entries(obj(y.sug) ? y.sug : {}).filter(([, v]) => Array.isArray(v)).map(([k, v]) => [k, v.filter(obj).map(o => ({ id: String(o.id || uid()), t: String(o.t || '').slice(0, 120), w: String(o.w || '').slice(0, 20), on: o.on !== false })).filter(o => o.t || o.w).slice(0, SUG_MAX)]));
+    y.mem = Object.fromEntries(Object.entries(obj(y.mem) ? y.mem : {}).filter(([, v]) => MEM[v]));
+    y.tag = Object.fromEntries(Object.entries(obj(y.tag) ? y.tag : {}).filter(([, v]) => typeof v === 'string' && v.trim()).map(([k, v]) => [k, v.slice(0, 40)]));
+    y.tm = String(y.tm || '');
     if (![1, 2, 3].includes(y.lv)) y.lv = 3;
     if (y.dir !== 'them') y.dir = 'me';
     y.decay = y.decay !== false; y.alone = !!y.alone; y.on = !!y.on;
@@ -699,9 +705,10 @@ export function activate(api) {
   };
   // 최면 상태가 바뀔 때마다 그때 마지막 메시지와 함께 적어 둔다 (분기할 때 분기점 상태로 시작)
   // 바뀐 게 없으면 새로 적지 않는다. 한도를 넘겨 앞을 잘라 냈으면 hcut 으로 표시해 둔다
-  const HIST_MAX = 300;
+  const HIST_MAX = 300, SUG_MAX = 10;
+  const stateY = y => ({ list: dup(y.list), rel: dup(y.rel), woke: [...y.woke] });
   const snapY = (y, m) => {
-    const s = [m, { list: dup(y.list), rel: dup(y.rel) }], last = y.hist[y.hist.length - 1];
+    const s = [m, stateY(y)], last = y.hist[y.hist.length - 1];
     if (last && last[0] === m) y.hist[y.hist.length - 1] = s;
     else if (!last || JSON.stringify(last[1]) !== JSON.stringify(s[1])) y.hist.push(s);
     if (y.hist.length > HIST_MAX) { y.hist.splice(0, y.hist.length - HIST_MAX); y.hcut = true; }
@@ -728,23 +735,63 @@ export function activate(api) {
     '  50%+: {{user}} feels a strong pull to obey.',
     '  20%+: the pull is weakening and {{user}} can resist it.',
     "  You may describe how the trance feels for {{user}}; {{user}}'s own words and choices stay with the user.",
-    '- Just broken: they come back to themselves; what they remember and how they react follows their personality and the story.',
+    '- Just broken: they come back to themselves; how they react, and what they remember unless it is stated above, follows their personality and the story.',
     '- Personality, memories and way of speaking stay their own. Show it through behavior; never mention percentages.',
   ].join('\n');
+  // 깨어난 뒤 기억: [단추, 대화에 넣을 글]
+  const MEM = {
+    all: ['다 기억함', 'They remember everything they did under it, and that it was done to them.'],
+    part: ['띄엄띄엄', 'They remember only fragments: gaps, déjà vu, a vague feeling that something happened.'],
+    none: ['전혀 모름', 'They remember nothing of it and do not know it happened; they explain away any gap in time.'],
+    fake: ['모른 척함', 'They secretly remember everything but act as if they remember nothing. It slips out only through small behavior; they do not admit it unless the story truly corners them.'],
+  };
+  // 여러 명이 든 카드면 그중 누구인지까지
+  const whoY = (y, cid) => y.tag[cid] ? y.tag[cid].trim() + ' (from "' + nameOf(cid) + '")' : nameOf(cid);
+  // 최면도가 50% 밑이면 나중에 건 암시부터 흔들리고 20% 밑이면 다 흔들린다
+  const sugOf = (y, x) => {
+    const a = (y.sug[x.cid] || []).filter(o => o.on && o.t && !o.w), n = x.pct >= 50 ? a.length : x.pct >= 20 ? Math.floor(a.length * (x.pct - 20) / 30) : 0;
+    return { hold: a.slice(0, n), slip: a.slice(n) };
+  };
+  // 내가 마지막으로 한 말과, 그 뒤에 이미 답한 캐릭터 (다시 뽑는 답장은 아직 안 한 것으로 본다)
+  const heard = (chat, type) => {
+    const ms = msgsOf(chat) || [], done = new Set(); let i = ms.length - 1;
+    if ((type === 'regen' || type === 'continue') && ms[i]?.role === 'assistant') i--;
+    for (; i >= 0 && ms[i]?.role !== 'user'; i--) if (ms[i]?.role === 'assistant') done.add(ms[i].charId || '*');
+    return i < 0 ? null : { id: String(ms[i].id || ''), text: String(ms[i].swipes?.[ms[i].sw]?.text ?? '').toLowerCase(), done };
+  };
+  const saidY = (y, cid, hd) => !hd ? [] : (y.sug[cid] || []).filter(o => o.on && o.w && hd.text.includes(o.w.toLowerCase()));
+  // 트리거 단어만 있는 칸: 들으면 다시 최면에 빠진다 (이미 걸려 있거나 나에게 걸고 있으면 그대로)
+  const fallY = (chat, y, st, hd) => roomChars(chat).filter(id => !st.list.some(x => x.cid === id) && saidY(y, id, hd).some(o => !o.t))
+    .map(id => ({ id: uid(), cid: id, by: 'me', lv: 2, pct: startPct(y, id, 2, 'me') }));
   // 방에서 빠졌거나 지운 캐릭터는 넣지 않는다. v 가 있으면 그 상태로 쓴다 (다시 뽑기 · 이어 쓰기)
-  const hypPrompt = (chat, v) => {
+  const hypPrompt = (chat, v, type) => {
     const y = hyp(chat); if (!y || !y.on) return '';
-    const ids = new Set(roomChars(chat)), inR = x => ids.has(x.cid), list = (v || y).list.filter(inR), rel = (v || y).rel.filter(inR);
-    if (!list.length && !rel.length) return '';
-    const u = userName(chat), lines = [];
-    for (const x of list) lines.push(x.by === 'them' ? '- ' + u + ': hypnotized by ' + nameOf(x.cid) + ', trance ' + x.pct + '%.' : '- ' + nameOf(x.cid) + ': hypnotized by ' + u + ', trance ' + x.pct + '%.');
-    for (const x of rel) lines.push(x.by === 'them' ? '- ' + u + ': has just snapped out of ' + nameOf(x.cid) + "'s hypnosis." : '- ' + nameOf(x.cid) + ': ' + u + "'s hypnosis has just broken.");
-    return '[hypnosis app]\n' + lines.join('\n') + '\n' + HYP_RULES.replace(/\{\{user\}\}/g, u) +
+    const st = v || y, hd = heard(chat, type), all = roomChars(chat), ids = new Set(all), inR = x => ids.has(x.cid);
+    const list = st.list.concat(v || (hd && y.tm !== hd.id) ? fallY(chat, y, st, hd) : []).filter(inR), under = new Set(list.map(x => x.cid)), rel = st.rel.filter(x => inR(x) && !under.has(x.cid));
+    const u = userName(chat), q = a => a.map(o => '"' + clip(o.t, 120) + '"').join('; '), lines = []; let sg = false;
+    for (const x of list) {
+      const n = whoY(y, x.cid);
+      if (x.by === 'them') { lines.push('- ' + u + ': hypnotized by ' + n + ', trance ' + x.pct + '%.'); continue; }
+      const { hold, slip } = sugOf(y, x); if (hold.length || slip.length) sg = true;
+      lines.push('- ' + n + ': hypnotized by ' + u + ', trance ' + x.pct + '%.' + (hold.length ? ' Suggestions in effect: ' + q(hold) + '.' : '') + (slip.length ? ' Suggestions slipping: ' + q(slip) + '.' : ''));
+    }
+    for (const x of rel) lines.push(x.by === 'them' ? '- ' + u + ': has just snapped out of ' + whoY(y, x.cid) + "'s hypnosis." : '- ' + whoY(y, x.cid) + ': ' + u + "'s hypnosis has just broken.");
+    const base = lines.length;
+    for (const id of st.woke || []) if (ids.has(id) && !under.has(id) && y.mem[id]) lines.push('- ' + whoY(y, id) + ': awake now after being hypnotized by ' + u + ' earlier. ' + MEM[y.mem[id]][1]);
+    if (hd && !hd.done.has('*')) for (const id of all) {
+      if (hd.done.has(id) || list.some(x => x.cid === id && x.by === 'them')) continue;
+      for (const o of saidY(y, id, hd)) lines.push('- ' + whoY(y, id) + ': ' + u + ' has just said the planted trigger word "' + o.w + '". ' + (o.t ? 'At once, without knowing why and even if awake, this happens to them: "' + clip(o.t, 120) + '".' : 'They drop straight back into trance on hearing it.'));
+    }
+    if (!lines.length) return '';
+    return '[hypnosis app]\n' + lines.join('\n') + '\n' + (base ? HYP_RULES.replace(/\{\{user\}\}/g, u) : 'Show it through behavior, in their own personality and way of speaking; never explain it.') +
+      (sg ? '\n- Suggestions: they carry them out as their own idea and do not know they were planted; a slipping one works only now and then, and they notice something is odd.' : '') +
+      (all.length > 1 || all.some(id => y.tag[id]) ? '\n- Only the ones named above are affected. Everyone else is fully themselves and knows only what they could see or hear in the scene: not the app, the trance, planted words, or what someone secretly remembers.' : '') +
       (y.alone && list.length ? '\n- A trance only holds while the hypnotized one is with the person who cast it: apart or alone, they are fully themselves; the moment the caster is back, or comes up in talk or thought, it snaps right back.' : '');
   };
   const release = (y, x, why) => {
     y.list = y.list.filter(o => o !== x);
     y.rel = y.rel.filter(o => o.cid !== x.cid).concat([{ cid: x.cid, by: x.by }]);
+    if (x.by === 'me' && !y.woke.includes(x.cid)) y.woke.push(x.cid);
     const n = nameOf(x.cid);
     api.toast(x.by === 'them' ? '🌀 ' + n + '의 최면에서 ' + (why === '풀림' ? '풀림' : '깨어남') : '🌀 ' + n + ' 최면 ' + why);
   };
@@ -780,7 +827,7 @@ export function activate(api) {
         av(id, 'sm'), y.list.some(o => o.cid === id) ? h('em', 'ON') : null, h('span', nameOf(id))))) : null,
       h('div.dch-hyp' + (x ? '.live' : ''),
         h('div.dch-spin', spiral(), h('i.dch-ht.a', '♡'), h('i.dch-ht.b', '♡'), h('div.dch-me', av(sel, ''))),
-        h('b.dch-hn', nm),
+        h('b.dch-hn', nm), y.tag[sel] ? h('small.dch-dim', '대상: ' + y.tag[sel]) : null,
         x ? h('small.dch-dim', x.by === 'them' ? nm + ' → 나 · 걸리는 중' : '나 → ' + nm + ' · 거는 중')
           : h('div.dch-seg', h('button' + (by === 'me' ? '.on' : ''), { type: 'button', onclick: set(() => { y.dir = 'me'; }) }, '내가 걸기'), h('button' + (by === 'them' ? '.on' : ''), { type: 'button', onclick: set(() => { y.dir = 'them'; }) }, '나한테 걸기')),
         resBtn, r?.why ? h('small.dch-dim', r.why) : null),
@@ -792,12 +839,44 @@ export function activate(api) {
         : api.btn(by === 'them' ? '최면 걸리기' : '최면 걸기', { ic: 'heart', cls: 'primary dch-go', onclick: act(() => {
           if (y.list.some(o => o.cid === sel)) return;
           y.list.push({ id: uid(), cid: sel, by, lv: y.lv, pct: startPct(y, sel, y.lv, by) });
-          y.rel = y.rel.filter(o => o.cid !== sel);
+          y.rel = y.rel.filter(o => o.cid !== sel); if (by === 'me') y.woke = y.woke.filter(o => o !== sel);
           api.toast(by === 'them' ? '🌀 ' + josa(nm, '가') + ' 나에게 최면을 걺' : '🌀 ' + nm + ' 최면 걸림');
         }) }),
+      api.btn('암시 · 트리거 · 기억' + ((y.sug[sel] || []).length ? ' (' + y.sug[sel].length + ')' : ''), { ic: 'edit', cls: 'dch-go', onclick: () => sugWin(chat, sel) }),
       tip(by === 'them' ? josa(nm, '가') + ' 채팅에서 명령해요.' : '명령은 채팅에서 하면 돼요.'),
       ...foot,
     ];
+  };
+  // 암시 · 트리거 · 깨어난 뒤 기억 창 (캐릭터마다 따로)
+  const sugWin = (chat, cid) => {
+    const f = { t: '', w: '' }, nm = nameOf(cid);
+    const inp = (label, v, max, ph, on, ev = 'oninput') => h('label.dch-df', h('small', label), h('input', { type: 'text', value: v, maxlength: String(max), placeholder: ph, 'aria-label': label, [ev]: e => on(e.target.value) }));
+    openWin('y', chat, nm + ' · 암시', () => {
+      const y = hyp(chat, true), a = y.sug[cid] || [], x = y.list.find(o => o.cid === cid && o.by === 'me'), slip = x ? sugOf(y, x).slip : [];
+      const add = once(() => {
+        const t = f.t.trim(), w = f.w.trim();
+        if (!t && !w) return api.toast('암시나 트리거 단어를 적어 주세요', 'err');
+        if (w && w.length < 2) return api.toast('트리거 단어는 두 글자 이상이어야 해요', 'err');
+        if (a.length >= SUG_MAX) return api.toast('암시는 ' + SUG_MAX + '개까지 걸 수 있어요', 'err');
+        if (a.some(o => o.t === t && o.w === w)) return api.toast('이미 있는 암시예요', 'err');
+        y.sug[cid] = a.concat([{ id: uid(), t, w, on: true }]); f.t = f.w = ''; changed('y');
+      });
+      return [
+        h('div.dch-card', h('div.dch-sub', '🌀 암시 심기'),
+          inp('암시', f.t, 120, '예: 내 이름을 부르지 못한다', v => { f.t = v; }), inp('트리거 단어 (선택)', f.w, 20, '예: 딸기', v => { f.w = v; }),
+          tip('암시만 적으면 최면 중에 계속 들어요. 단어도 적으면 깨어 있어도 내가 그 말을 할 때 나와요. 단어만 적으면 그 말에 다시 최면에 빠져요.'),
+          api.btn('심기', { cls: 'primary', onclick: add })),
+        a.length ? a.map(o => h('div.dch-hr', h('div.dch-rt', h('b', o.t || '다시 최면에 빠짐'),
+          h('small', !o.on ? '꺼짐' : o.w ? '🔔 "' + o.w + '"' : !x ? '최면 중에만 들어요' : slip.includes(o) ? '흔들리는 중' : '듣는 중')),
+          sw(o.on, () => { o.on = !o.on; changed('y'); }, (o.t || o.w) + ' 켜기'),
+          api.iconBtn('trash', '지우기', () => { y.sug[cid] = a.filter(q => q !== o); if (!y.sug[cid].length) delete y.sug[cid]; changed('y'); }))) : tip('아직 심은 암시가 없어요.'),
+        h('div.dch-card', h('div.dch-sub', '💭 깨어난 뒤 기억'),
+          h('div.dch-chips', [['', '알아서']].concat(Object.keys(MEM).map(k => [k, MEM[k][0]])).map(m => chip(m[1], (y.mem[cid] || '') === m[0], () => { if (m[0]) y.mem[cid] = m[0]; else delete y.mem[cid]; changed('y'); }))),
+          y.woke.includes(cid) && y.mem[cid] ? h('div.dch-row', h('div.dch-rt', h('small', '지금 깨어나서 이 기억 상태로 지내고 있어요')), api.btn('그만 넣기', { onclick: () => { y.woke = y.woke.filter(o => o !== cid); y.pre = null; snapY(y, stamp(chat)); changed('y'); } })) : null),
+        h('div.dch-card', inp('👥 카드에 여러 명이면, 누구?', y.tag[cid] || '', 40, '예: 지연 (비우면 카드 전체)', v => { if (v.trim()) y.tag[cid] = v.trim(); else delete y.tag[cid]; changed('y'); }, 'onchange')),
+        tip('내가 건 최면에만 적용돼요.'),
+      ];
+    });
   };
   const scan = async (chat, cid) => {
     if (scanBusy) return;
@@ -853,6 +932,7 @@ export function activate(api) {
       if (cut) {
         const hs = y.hist.filter(x => S.has(x[0]));
         if (!hs.length && y.hcut) api.toast('분기점 때 최면 상태가 너무 오래돼서 남아 있지 않아요. 최면은 빈 채로 시작해요', 'err');
+        y.woke = hs.length ? hs[hs.length - 1][1].woke || [] : y.hist.length ? [] : y.woke;
         y.list = hs.length ? hs[hs.length - 1][1].list : y.hist.length ? [] : y.list; y.hist = hs;
       }
       y.rel = []; y.seen = []; y.pre = null;
@@ -892,7 +972,7 @@ export function activate(api) {
   api.on('prompt:ready', ({ messages, chat, type } = {}) => {
     if (!chat?.id || !Array.isArray(messages) || !D.rooms[chat.id]) return;
     const y = hyp(chat), pre = (type === 'regen' || type === 'continue') && y?.pre && y.pre[0] === stamp(chat) ? y.pre[1] : null;   // 같은 답장을 다시 뽑으면 그 답장 직전 상태로
-    const add = [cycPrompt(chat), hypPrompt(chat, pre)].filter(Boolean);
+    const add = [cycPrompt(chat), hypPrompt(chat, pre, type)].filter(Boolean);
     if (!add.length) return;
     let end = messages.length; while (end > 0 && messages[end - 1]?.prefill) end--;
     messages.splice(end, 0, ...add.map(content => ({ role: 'system', content, src: '주기 · 최면' })));
@@ -901,12 +981,16 @@ export function activate(api) {
   // 같은 메시지 다시 뽑기 · 이어 쓰기는 한 번만. 그 답장 직전 상태는 pre 에 둔다 (다시 뽑을 때 프롬프트에 쓴다)
   api.on('message:received', ({ msg, chat } = {}) => {
     if (!chat?.id || msg?.role !== 'assistant' || !msg.id) return;
-    const y = hyp(chat); if (!y || !y.on || (!y.list.length && !y.rel.length) || y.seen.includes(msg.id)) return;
+    const y = hyp(chat); if (!y || !y.on || y.seen.includes(msg.id)) return;
+    const hd = heard(chat), fell = hd && y.tm !== hd.id ? fallY(chat, y, y, hd) : [];   // 트리거를 들은 캐릭터는 이 답장부터 걸린다
+    if (hd && Object.keys(y.sug).length && y.tm !== hd.id) { y.tm = hd.id; save(); }
+    if (!y.list.length && !y.rel.length && !fell.length) return;
     const id = String(msg.id), mine = x => !msg.charId || x.cid === msg.charId;
     y.seen.push(id); if (y.seen.length > 30) y.seen = y.seen.slice(-30);
-    y.pre = [id, { list: dup(y.list), rel: dup(y.rel) }];
+    y.pre = [id, stateY(y)];
     y.rel = y.rel.filter(o => !mine(o));
     if (y.decay) for (const x of y.list.filter(mine)) { x.pct = Math.max(0, x.pct - decOf(y, x)); if (!x.pct) release(y, x, '풀림'); }
+    for (const x of fell) { y.list.push(x); y.rel = y.rel.filter(o => o.cid !== x.cid); y.woke = y.woke.filter(o => o !== x.cid); api.toast('🔔 트리거 · ' + nameOf(x.cid) + ' 다시 최면에 빠짐'); }
     snapY(y, id);
     changed('y');
   });
@@ -933,6 +1017,7 @@ export function activate(api) {
 .dch-hero.mini { padding: 8px 12px; } .dch-hero.mini > div { flex-direction: row; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; } .dch-hero.mini b { font-size: 20px; }
 .dch-dates { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; } .dch-df { flex: 1 1 130px; min-width: 0; display: flex; flex-direction: column; gap: 4px; } .dch-df small { color: var(--dim); font-size: 12px; }
 .dch-df input { width: 100%; box-sizing: border-box; min-height: 44px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; font-size: 16px; }
+.dch-card > .dch-df { flex: 0 0 auto; }
 .dch-ta { width: 100%; box-sizing: border-box; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; font-size: 16px; line-height: 1.5; resize: vertical; }
 .dch-d .dch-mm { position: absolute; top: 2px; left: 5px; font-size: 10px; font-style: normal; } .dch-leg .l-n::before { content: '✎'; background: none; width: auto; height: auto; }
 .dch-big1 { font-size: 20px; } .dch-hr { display: flex; align-items: center; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--line); }
