@@ -1,5 +1,6 @@
 // 드림 스케줄 — 드림랜드 확장
 // 달력(날짜 일정 · 기념일) · 주간 일정 한 번에 관리 · 캐릭터 시간대 · 대화에 알려 주기 · 상태 반영 · AI로 짜기
+// 1.7.7: 스위치 이름을 알아보기 쉽게 — '시차 적용' (예전 '시간은 폰 시계로' 의 반대. 저장된 값 phoneClock 은 그대로) · '달력 약속을 드림랜드에도 넣기' · '매주 반복 일정만 보기'
 // 1.7.6: 여러 세계에 있는 캐릭터의 주간이 서로 덮이던 것 (드림랜드에는 지금 세계 것만 쓴다) · 드림랜드에서 고치면 날짜 일정이 반복 주간에 박히던 것 · 드림랜드 저장이 실패하면 옛 일정으로 되돌아가던 것 · 반영 중에 고친 것도 바로 반영 · 캐릭터를 넣기 전에 주간 탭을 열면 비어 있던 것
 // 1.7.5: 시차 없는 캐릭터의 빈 주간에 블록 추가 · 복사하면 나던 오류 · 「일정 가져오기」를 ×로 닫으면 다시 안 뜨던 것 · 채팅 서랍에서 다른 세계 일정을 고치면 엉뚱한 세계에 들어가던 것 · 주간 탭 캐릭터 전부 해제 · 확장을 끄면 드림 월드 등록도 뺀다 · 날짜를 끝나는 날 뒤로 옮기면 끝나는 날 비우기
 // 1.7.4: 주간 탭을 폰 시간으로 — 드림랜드 일정표와 같은 한 장 (고치는 것도 그 숫자 그대로, 상태 반영한 날짜 일정도 같이 보임). '드림랜드에서 보이는 대로' 보기는 뺐다
@@ -8,7 +9,7 @@
 // 1.7.2: 저장 실패를 알림으로
 // 1.7.1: 옆으로 넘기는 줄 위에서 세로로 스크롤하면 멈추던 것 — 그 줄에 overflow-y: hidden
 export const manifest = {
-  id: 'dream-schedule', name: '드림 스케줄', version: '1.7.6', author: 'Z',
+  id: 'dream-schedule', name: '드림 스케줄', version: '1.7.7', author: 'Z',
   description: '캐릭터들의 달력. 날짜 일정 · 기념일 · 여러 캐릭터가 함께하는 일정, 주간 일정 한 번에 관리, 사는 곳 시간대와 시차, 대화에 알려 주기와 상태 반영, AI로 한 달 · 한 주 짜기.',
 };
 
@@ -589,14 +590,14 @@ Reply with ONLY one JSON object:
     // 주간 탭은 폰 시간 (= 드림랜드 일정표). 저장은 캐릭터 현지 시간 그대로라 고친 뒤 되돌려 담는다
     const pw = id => shiftWeek(weekOf(id), dlDelta(id));
     const putPw = (id, P) => { D.week[id] = shiftWeek(P, -dlDelta(id)); save(); syncAll(); paint(); };
-    const clockName = pc() ? '폰 시계' : `폰 시간(${zoneName(phoneTz())})`;
+    const clockName = pc() ? '내 폰 시간' : `내 폰 시간(${zoneName(phoneTz())})`;
     const editBlock = (id, bi) => {
       const P = pw(id), day = P[di], blk = bi >= 0 ? { ...day[bi] } : { from: 9 * 60, to: 10 * 60, status: 'online', activity: '' }, dl = dlDelta(id);
       const f = h('div.ds-form',
         field('하는 일', h('input.ds-in', { value: blk.activity, placeholder: '예: 방송 준비', oninput: ev => { blk.activity = ev.target.value; } })),
         h('div.ds-row2', field('시작', h('input.ds-in', { type: 'time', value: hm(blk.from), onchange: ev => { blk.from = toMin(ev.target.value) ?? blk.from; } })), field('끝', h('input.ds-in', { type: 'time', value: blk.to >= 1440 ? '23:59' : hm(blk.to), onchange: ev => { const v = toMin(ev.target.value); blk.to = v === 1439 ? 1440 : v ?? blk.to; } }))),
         field('상태', sel(blk.status, Object.entries(STATUS), v => { blk.status = v; })),
-        h('p.ds-hint', `${clockName}이에요 — 드림랜드 일정표와 같은 시간.${dl ? ` ${nameOf(id)}의 현지(${placeOf(id)})와는 ${Math.abs(dl / 60)}시간 차이예요.` : ''} 자정을 넘기면 다음 요일에 따로 넣어 주세요.`));
+        h('p.ds-hint', `${clockName}이에요 — 드림랜드 일정표와 같은 시간.${dl ? ` ${placeOf(id)}와는 ${Math.abs(dl / 60)}시간 차이예요.` : ''} 자정을 넘기면 다음 요일에 따로 넣어 주세요.`));
       api.modal({ title: `${nameOf(id)} · ${DOW[di]}요일`, body: f, actions: [
         ...(bi >= 0 ? [{ label: '지우기', cls: 'danger', onclick: () => { day.splice(bi, 1); putPw(id, P); } }] : []),
         { label: '취소' },
@@ -607,19 +608,19 @@ Reply with ONLY one JSON object:
     return h('div.ds-col',
       h('div.ds-filter', ms.map(id => chip(ids.includes(id), [dot(id), ' ', nameOf(id)], () => { ui.weekIds = ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id]; paint(); }))),
       h('div.ds-days', DOW.map((d, j) => chip(j === di, d, () => { ui.weekDay = j; paint(); }))),
-      h('label.ds-tog.ds-small', h('input', { type: 'checkbox', checked: !ui.weekLocal, onchange: ev => { ui.weekLocal = !ev.target.checked; paint(); } }), h('span', '캐릭터 현지 시각도 같이 보기')),
-      anyOv && h('label.ds-tog.ds-small', h('input', { type: 'checkbox', checked: ui.weekBase, onchange: ev => { ui.weekBase = ev.target.checked; paint(); } }), h('span', '날짜 일정 빼고 보기', h('small', '상태 반영으로 이번 주에 끼워 넣은 날짜 일정을 숨기고 반복 일정만 봐요'))),
+      h('label.ds-tog.ds-small', h('input', { type: 'checkbox', checked: !ui.weekLocal, onchange: ev => { ui.weekLocal = !ev.target.checked; paint(); } }), h('span', '캐릭터가 사는 곳 시각도 보기')),
+      anyOv && h('label.ds-tog.ds-small', h('input', { type: 'checkbox', checked: ui.weekBase, onchange: ev => { ui.weekBase = ev.target.checked; paint(); } }), h('span', '매주 반복 일정만 보기', h('small', '이번 주에만 있는 달력 약속은 숨겨요'))),
       ids.length ? ids.map(id => {
         const P = pw(id), base = P[di] || [], dl = dlDelta(id), from = D.week[id] ? '' : '드림랜드 일정에서 불러옴';
         const day = cfgOf(id)?.overlay && !ui.weekBase ? overlay(id, P)[di] || [] : base;
         const baseIx = b => base.findIndex(x => x.from <= b.from && b.to <= x.to && x.activity === b.activity && x.status === b.status);
-        return h('div.ds-card.ds-wk', h('div.ds-wkh', dot(id, 10), h('b', nameOf(id)), h('small', `${placeOf(id)}${dl ? ` · 현지와 ${Math.abs(dl / 60)}시간 차이` : ''}`), h('span.ds-sp'),
+        return h('div.ds-card.ds-wk', h('div.ds-wkh', dot(id, 10), h('b', nameOf(id)), h('small', `${placeOf(id)}${dl ? ` · 폰과 ${Math.abs(dl / 60)}시간 차이` : ''}`), h('span.ds-sp'),
             h('button.ds-ib', { type: 'button', title: '다른 요일로 복사', onclick: ev => copyDay(id, ev.currentTarget) }, icon('copy', 16)), h('button.ds-ib', { type: 'button', title: '블록 추가', onclick: () => editBlock(id, -1) }, icon('plus', 16))),
           from && h('p.ds-hint', from),
           day.length ? h('div.ds-blocks', day.map(b => { const bi = baseIx(b), ev = bi < 0;
-            return h('button.ds-blk.ds-st-' + b.status, { type: 'button', onclick: () => ev ? api.toast('날짜 일정이에요. 달력에서 고쳐 주세요') : editBlock(id, bi) },
+            return h('button.ds-blk.ds-st-' + b.status, { type: 'button', onclick: () => ev ? api.toast('달력에 넣은 약속이에요. 달력 탭에서 고쳐 주세요') : editBlock(id, bi) },
               h('span.ds-bt', `${hm(b.from)}–${b.to >= 1440 ? '24:00' : hm(b.to)}`), h('span.ds-ba', b.activity || STATUS[b.status]),
-              ev ? h('small.ds-bs', '날짜 일정') : !ui.weekLocal && dl ? h('small.ds-bm', `현지 ${hm(b.from - dl)}`) : h('small.ds-bs', STATUS[b.status])); })) : h('p.ds-hint', '비어 있어요.'));
+              ev ? h('small.ds-bs', '달력 약속') : !ui.weekLocal && dl ? h('small.ds-bm', `${placeOf(id)} ${hm(b.from - dl)}`) : h('small.ds-bs', STATUS[b.status])); })) : h('p.ds-hint', '비어 있어요.'));
       }) : h('div.ds-card', h('p.ds-hint', '위에서 캐릭터를 골라 주세요.')),
       h('div.ds-actions', h('button.ds-btn.ds-ai', { type: 'button', onclick: () => weekAI(ids) }, icon('sparkle', 15), ids.length > 1 ? `${ids.length}명 주간 일정 같이 짜기` : '주간 일정 AI로 짜기')),
       h('p.ds-hint.ds-c', `${clockName} 기준이에요. 드림랜드 캐릭터 일정표와 같은 표라, 여기서 고치면 그대로 들어가요.`));
@@ -686,19 +687,19 @@ Reply with ONLY one JSON object:
         field('내 색', colorPick(D.cfg.meColor, v => { D.cfg.meColor = v; save(); paint(); }, h('button.ds-sw' + (!D.cfg.meColor ? '.ds-on' : ''), { type: 'button', title: '테마 색', style: { background: 'var(--accent)' }, onclick: () => { D.cfg.meColor = ''; save(); paint(); } }))),
         h('p.ds-hint', '「나」가 낀 일정 · 기념일(내 생일, 사귄 날 같은 것)에 쓰여요. 첫 동그라미는 드림랜드 테마 색이에요.')),
       h('div.ds-card', h('div.ds-title', '캐릭터'),
-        ms.length ? ms.map(id => { const c = cfgOf(id); return h('details.ds-mem', h('summary', dot(id, 12), h('b', nameOf(id)), h('small', `${placeOf(id)}${c.overlay ? ' · 상태 반영' : ''}`), icon('caret-down', 14)),
+        ms.length ? ms.map(id => { const c = cfgOf(id); return h('details.ds-mem', h('summary', dot(id, 12), h('b', nameOf(id)), h('small', `${placeOf(id)}${c.overlay ? ' · 달력 약속 넣음' : ''}`), icon('caret-down', 14)),
           h('div.ds-form',
             field('색', colorPick(c.color, v => { c.color = v; save(); paint(); })),
-            field(pc() ? '사는 곳 (이름만 · 시간은 폰 시계)' : '사는 곳 시간대', tzSelect(c.tz, v => { c.tz = v; save(); syncAll(); paint(); })),
+            field('사는 곳', tzSelect(c.tz, v => { c.tz = v; save(); syncAll(); paint(); })),
             field('일정 언어', sel(c.lang || 'auto', [['auto', '전체 설정 따라가기'], ['ko', '한국어'], ['en', 'English'], ['ja', '日本語'], ['zh', '中文']], v => { c.lang = v; save(); })),
             field('늘 고려할 것', h('textarea.ds-in', { rows: 2, value: c.note || '', placeholder: '예: 화요일 휴방, 새벽형, 고양이 키움', onchange: ev => { c.note = ev.target.value; save(); } })),
-            h('label.ds-tog', h('input', { type: 'checkbox', checked: !!c.overlay, onchange: async ev => { c.overlay = ev.target.checked; save(); await syncAll(); paint(); } }), h('span', '날짜 일정을 상태에도 반영', h('small', '그날만 드림랜드 일정을 바꿔서 "합방 중" 같은 상태가 떠요. 다음 날 원래대로 돌아와요'))),
+            h('label.ds-tog', h('input', { type: 'checkbox', checked: !!c.overlay, onchange: async ev => { c.overlay = ev.target.checked; save(); await syncAll(); paint(); } }), h('span', '달력 약속을 드림랜드에도 넣기', h('small', '그날만 드림랜드 일정을 바꿔서 "합방 중" 같은 상태가 떠요. 다음 날 원래대로 돌아와요'))),
             h('div.ds-actions', h('button.ds-btn', { type: 'button', onclick: async () => { if (!(await api.confirm(`${nameOf(id)} — 스케줄에서 뺄까요? 드림랜드에는 반복 주간 일정만 남아요.`, '빼기', true))) return; await release(id); delete D.chars[id]; delete D.week[id]; delete D.sync[id]; save(); await syncAll(); paint(); } }, icon('trash', 14), '빼기')))); })
           : h('p.ds-hint', '스케줄에 쓸 캐릭터를 넣어 주세요.'),
         h('button.ds-btn', { type: 'button', onclick: addChar }, icon('plus', 15), '캐릭터 넣기')),
       h('div.ds-card', h('div.ds-title', '시간 · 언어'),
-        h('label.ds-tog', h('input', { type: 'checkbox', checked: pc(), onchange: ev => { D.cfg.phoneClock = ev.target.checked; save(); syncAll(); paint(); } }), h('span', '시간은 폰 시계로 (도시는 설정상 이름만)', h('small', '이 세계는 시차 없이 모두 폰 시계를 따라요. 정해 둔 시간대는 AI에게 "어디 사는지" 이름으로만 알려요'))),
-        field(pc() ? '내가 사는 곳 (이름만)' : '내 시간대', tzSelect(D.cfg.tz || '', v => { D.cfg.tz = v; save(); syncAll(); paint(); }, [['', `폰 시간 따라가기 (${zoneName(Intl.DateTimeFormat().resolvedOptions().timeZone)})`]])),
+        h('label.ds-tog', h('input', { type: 'checkbox', checked: !pc(), onchange: ev => { D.cfg.phoneClock = !ev.target.checked; save(); syncAll(); paint(); } }), h('span', '시차 적용', h('small', pc() ? '꺼짐: 모두 내 폰 시간 그대로 살아요. 도시는 AI에게 알려 주는 설정일 뿐이에요' : '켜짐: 사는 곳의 실제 시차를 계산해요. 끄면 모두 내 폰 시간으로 살아요'))),
+        field('내가 사는 곳', tzSelect(D.cfg.tz || '', v => { D.cfg.tz = v; save(); syncAll(); paint(); }, [['', `폰 시간 따라가기 (${zoneName(Intl.DateTimeFormat().resolvedOptions().timeZone)})`]])),
         field('일정 언어', sel(D.cfg.lang, [['auto', '한국어 (기본)'], ['ko', '한국어'], ['en', 'English'], ['ja', '日本語'], ['zh', '中文']], v => { D.cfg.lang = v; save(); })),
         h('label.ds-tog', h('input', { type: 'checkbox', checked: D.cfg.holidays, onchange: ev => { D.cfg.holidays = ev.target.checked; save(); paint(); } }), h('span', '한국 공휴일 표시'))),
       h('div.ds-card', h('div.ds-title', '특별한 날'),
