@@ -104,7 +104,7 @@ export function activate(api) {
       try { const w = await api.store.get('worlds'); let n = -1; for (const x of w?.list || [{ id: 'main' }]) { const d = await api.store.get(x.id === 'main' ? 'data' : 'data:' + x.id); const k = d ? Object.keys(d.ppl || {}).length + Object.keys(d.chats || {}).length : -1; if (k > n) { n = k; v = d; } } } catch (err) { bad = true; console.warn('[dream-sparkle] load old', err); }
       if (v) { v.memAt = {}; if (v.cfg?.heat === 'sweet') v.cfg.heat = 'mix'; }
     }
-    D = merge(v); applyLists(); D.me.hobbies = (D.me.hobbies || []).map(hob);   // 관심사는 자유 글
+    D = merge(v); D.cfg.ping ??= D.cfg.first; applyLists(); D.me.hobbies = (D.me.hobbies || []).map(hob);   // 관심사는 자유 글
     if (bad) { frozen = loadBad = true; api.toast('스파클 기록을 불러오지 못해서 이번에는 저장하지 않아요. 드림랜드를 다시 열어 주세요', 'err'); }   // 빈 기록으로 덮어쓰지 않게
     for (const p of Object.values(D.ppl || {})) delete p.detBusy; for (const n of Object.values(D.notes || {})) if (n.st === 'revealing') n.st = 'open';   // 작업 도중 앱이 닫혀 남은 표시
     for (const k of Object.keys(D.chr || {})) if (!['meet', 'call'].includes(D.chr[k])) delete D.chr[k];   // AI가 정해 두던 건 지우고 내가 고른 캐릭터만
@@ -1070,7 +1070,7 @@ Reply ONLY JSON: {"posts":[{"nick":"","gender":"m","cc":"","fl":"","from":"","pi
   };
   // 알아봤으면 반은 바로 먼저 물어보고(선톡을 켰을 때), 아니면 다음 답장 때 꺼낸다
   const spotted = ({ p, o, k, t }, v) => { o.spot = 1; const c = D.chats[p.id]; if (yes(v?.yes) && c && D.ppl[p.id] === p) { D.board.sp = (D.board.gn || 0) + 4; p.sus = { k, t: clip(t, 200), nick: myNick(), why: clip(v.why, 80), ts: Date.now() };
-      if (D.cfg.first && Math.random() < 0.5) setTimeout(() => { if (susOf(p) && p.st === 'match' && !p.blk && !c.due && !c.wait && turnsLeft(c) > 0) reply(p.id, { mode: 'spot' }); }, 4000); } save(); };
+      if (D.cfg.ping && Math.random() < 0.5) setTimeout(() => { if (susOf(p) && p.st === 'match' && !p.blk && !c.due && !c.wait && turnsLeft(c) > 0) reply(p.id, { mode: 'spot' }); }, 4000); } save(); };
   const boardApply = (out, cat, ccs, g0 = 'modern', scan = '', dm = '', only = null) => {   // only: 반응을 받은 내 글 (기다림을 이 글들만 푼다)
     const L = D.board.posts, now = Date.now(), news = []; let got = false;
     const SPK = ['race', 'look', 'nh'], spOf = (x, pid) => { if (pid) return {}; const r = String(x.race ?? '').trim(), o = { race: /^(인간|사람|human)$/i.test(r) ? '' : clip(r, 20), look: clip(String(x.look || '').trim(), 300), nh: [true, 'true', 1].includes(x.nh) ? 1 : 0 }; for (const k of SPK) if (!o[k]) delete o[k]; return o; };   // 종족 · 외형 (빈 값은 안 남긴다)
@@ -2570,7 +2570,8 @@ Reply ONLY JSON: {"description":"","personality":"","scenario":"","first_mes":""
         field('사진', sel(PICS, cfg.pics, v => set('pics', v)), hasIll() ? '' : '드림랜드 삽화 설정이 없으면 글로만 보여요'),
         cfg.pics === 'auto' ? tog('게시판 글 사진도 자동으로 그리기', cfg.bpic !== false, v => set('bpic', v), '끄면 글 사진은 눌러서 그려요') : null,
         cfg.pics === 'auto' ? tog('게시판 댓글 사진도 자동으로 그리기', !!cfg.cpic, v => set('cpic', v), '끄면 댓글 사진은 눌러서 그려요') : null,
-        tog('먼저 말 걸기 (선톡)', cfg.first, v => set('first', v), '매칭 뒤 첫 메시지(상대가 먼저 좋아요를 눌렀을 때)와 그 뒤의 선톡(한동안 조용할 때 · 특별한 날 · 게시판 글을 알아봤을 때) 모두예요 · 끄면 늘 내가 먼저 · 블라인드 쪽지는 상관없어요'),
+        tog('매칭 뒤 첫 메시지', cfg.first, v => set('first', v), '상대가 먼저 좋아요를 눌렀으면 상대가 먼저 말을 걸어요 · 끄면 첫 메시지는 늘 내가 보내요'),
+        tog('대화 중 선톡', cfg.ping, v => set('ping', v), '한동안 조용할 때, 특별한 날, 게시판에서 내 글을 알아봤을 때 상대가 먼저 말을 걸어요'),
         tog('유저 편향 방지', !!cfg.neutral, v => set('neutral', v), '켜면 상대가 내 편을 들어 주지 않고 성격 · 호감도대로만 반응해요 · 호감도도 쉽게 오르지 않아요 (대화 · 데이트 · 쪽지 · 게시판)'),
         tog('대화 기억', cfg.memOn, v => set('memOn', v), '긴 대화와 쪽지는 요약해서 기억해 둬요 · 기억 탭에서 보고 고쳐요'),
         field('스파클 배경', h('textarea.spk-in', { rows: 2, value: cfg.world, placeholder: '비우면 지금 현실 같은 세상', onchange: e => { cfg.world = e.target.value.trim(); save(); } }), '모든 세계가 같이 쓰는 앱이라 세계관은 여기 따로')),
@@ -2589,7 +2590,7 @@ Reply ONLY JSON: {"description":"","personality":"","scenario":"","first_mes":""
       members().length ? h('details.spk-sec.spk-fold', h('summary', h('h4', icon('users', 16), '스파클을 쓰는 캐릭터')), h('small.spk-dim', '고른 캐릭터만 나와요 · 자만추: 가끔 우연히 만나요 · 지명: 다음 찾기에 바로 나와요 (나오면 자만추로 바뀌어요)'),
         ...members().filter(id => CHR[D.chr[id]]).map(id => field(h('span', charById(id)?.name || '?', worldsOf(id)[0] ? h('small', U(worldsOf(id).map(w => w.name).join(' · '))) : null), h('div.spk-row0', sel(Object.fromEntries(Object.entries(CHR).map(([k, v]) => [k, v[0]])), D.chr[id], v => { D.chr[id] = v; save(); }), h('button.spk-btn.spk-sm.spk-danger', { type: 'button', onclick: () => { delete D.chr[id]; save(); paint(); } }, '빼기')))),
         members().some(id => !CHR[D.chr[id]]) ? h('button.spk-btn.spk-sm', { type: 'button', onclick: pickChars }, icon('plus', 14), '캐릭터 추가') : null) : null,
-      h('div.spk-sec', h('button.spk-btn.spk-danger', { type: 'button', onclick: async () => { if (!(await api.confirm('스파클 기록을 모두 지울까요? (사람 · 대화 · 게시판 · 스파클 · 내 프로필)', '모두 지우기', true))) return; const w = D, ids = [...Object.values(w.chats), ...Object.values(w.notes)].flatMap(c => c.msgs).flatMap(picIds).concat(w.board.posts.flatMap(postPics), Object.values(w.ppl).flatMap(allPics), w.me.avId, w.me.refId, (w.me.more || []).map(o => o?.id), Object.values(w.dates || {}).flatMap(d => [d.cur, ...d.past].filter(Boolean).flatMap(x => [x.bg, ...(x.bgOld || []), ...(x.log || []).flatMap(e => (e.pics || []).map(q => q.id))]))); imgDel(ids); D = fresh(); applyLists(); save(); ui.view = null; ui.stack = []; tab('meet'); } }, icon('trash', 15), '스파클 기록 모두 지우기'))));
+      h('div.spk-sec', h('button.spk-btn.spk-danger', { type: 'button', onclick: async () => { if (!(await api.confirm('스파클 기록을 모두 지울까요? (사람 · 대화 · 게시판 · 스파클 · 내 프로필)', '모두 지우기', true))) return; const w = D, ids = [...Object.values(w.chats), ...Object.values(w.notes)].flatMap(c => c.msgs).flatMap(picIds).concat(w.board.posts.flatMap(postPics), Object.values(w.ppl).flatMap(allPics), w.me.avId, w.me.refId, (w.me.more || []).map(o => o?.id), Object.values(w.dates || {}).flatMap(d => [d.cur, ...d.past].filter(Boolean).flatMap(x => [x.bg, ...(x.bgOld || []), ...(x.log || []).flatMap(e => (e.pics || []).map(q => q.id))]))); imgDel(ids); D = fresh(); D.cfg.ping = D.cfg.first; applyLists(); save(); ui.view = null; ui.stack = []; tab('meet'); } }, icon('trash', 15), '스파클 기록 모두 지우기'))));
   };
 
   // 아이템 상점
@@ -2651,7 +2652,7 @@ Reply ONLY JSON: {"description":"","personality":"","scenario":"","first_mes":""
   };
   // 선톡: 앱을 열 때 가끔, 한동안 조용했던 매칭 상대가 먼저 말을 건다
   const pings = () => {
-    if (!D.cfg.first || Date.now() - ui.ping < 30 * 60000) return; ui.ping = Date.now();
+    if (!D.cfg.ping || Date.now() - ui.ping < 30 * 60000) return; ui.ping = Date.now();
     const cand = ppl().filter(p => p.st === 'match' && !p.blk && !p.frz && p.aff >= 50 && !busy.has(p.id)).filter(p => { const c = D.chats[p.id], l = c && lastOf(c.msgs); return c && !c.wait && turnsLeft(c) > 0 && l && Date.now() - l.ts > 6 * 36e5; });
     const an = ppl().filter(p => p.st === 'match' && !p.blk && !p.frz && p.aff >= 40 && !busy.has(p.id)).filter(p => { const c = D.chats[p.id], l = c && lastOf(c.msgs), a = l && annToday(p); return a && !a.sent && !c.wait && !c.due && turnsLeft(c) > 0 && Date.now() - l.ts > 10 * 6e4; });   // 오늘이 특별한 날인 사람 먼저
     const p = an.length ? rnd(an) : cand.length && Math.random() < 0.5 ? rnd(cand) : null; if (p) setTimeout(() => reply(p.id, { mode: an.length ? 'ann' : 'ping' }), 2500);
