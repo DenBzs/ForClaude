@@ -1,0 +1,12 @@
+{
+    "display_name": "주기 · 최면",
+    "loading_order": 100,
+    "dependencies": [],
+    "js": "index.js",
+    "css": "style.css",
+    "author": "Z",
+    "version": "1.0.0",
+    "homePage": "",
+    "auto_update": false,
+    "generate_interceptor": "dreamCycleHypnoInterceptor"
+}
