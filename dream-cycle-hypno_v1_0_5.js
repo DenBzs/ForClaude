@@ -2,7 +2,7 @@
 // 깡폰(GGang910/kkang_phone)의 주기 앱 · 최면 앱을 드림랜드 대화방용으로 옮김. 대화방 서랍에 「주기」 · 「최면」 칸이 따로 나온다.
 // 기록은 대화방마다 확장 저장소에 남는다 (앱 데이터 · 드림 월드는 건드리지 않는다). 날짜는 그 방의 이야기 시계, 없으면 오늘.
 export const manifest = {
-  id: 'dream-cycle-hypno', name: '주기 · 최면', version: '1.0.4', author: 'Z',
+  id: 'dream-cycle-hypno', name: '주기 · 최면', version: '1.0.5', author: 'Z',
   description: '대화방 서랍에 주기(생리 · 배란 · 오메가 히트) 칸과 최면 칸을 더한다. 방마다 따로 켜고, 켜 두면 캐릭터가 알고 반응한다.',
 };
 
@@ -163,7 +163,7 @@ export function activate(api) {
   const startNums = c => c.starts.map(num).sort((a, b) => a - b);
   const recOf = (c, n) => { let S = null; for (const s of startNums(c)) if (s <= n) S = s; return S; };
   const durOf = (c, S) => { const e = c.ends[str(S)]; return e ? Math.max(1, num(e) - S + 1) : c.dur; };
-  // 그 날의 상태. 마지막 기록 다음 주기부터는 예측(pred)
+  // 그 날의 상태. 마지막 기록 다음 주기부터, 그리고 이번 주기라도 아직 안 온 날은 예측(pred). 시작 · 끝을 적어 둔 날까지는 기록이다
   // 예측은 오늘 뒤 날짜만 (예정일이 지났는데 시작을 안 적었으면 지난 날짜엔 예측을 칠하지 않는다)
   const cycAt = (c, n, t) => {
     let S = null, later = false;
@@ -171,7 +171,8 @@ export function activate(api) {
     if (S === null) return null;
     const k = Math.floor((n - S) / c.len), cd = n - (S + k * c.len) + 1;
     if (k >= 1 && (later || (t != null && n <= t))) return null;
-    return { cd, pred: k >= 1, phase: phase(c, cd, k === 0 ? durOf(c, S) : 0) };
+    const e = c.ends[str(S)], done = e ? Math.max(S, num(e)) : S;
+    return { cd, pred: k >= 1 || (t != null && n > t && n > done), phase: phase(c, cd, k === 0 ? durOf(c, S) : 0) };
   };
   const cycNow = (c, t) => {
     const S = recOf(c, t); if (S === null) return null;
@@ -186,7 +187,7 @@ export function activate(api) {
   // 카드: [작은 줄, 큰 글, 아랫줄]
   const hero = (c, o, t) => {
     const l = L(c);
-    if (!o) return ['주기', '기록 없음', '달력에서 ' + l.btn + ' 시작일을 적어요'];
+    if (!o) return ['주기', '기록 없음', '아래 달력에서 ' + l.btn + ' 시작한 날을 눌러요'];
     if (o.phase === 'late') return [l.btn + ' 예정일 지남', '+' + o.late + '일', '예정일 ' + md(t - o.late)];
     if (o.phase === 'due') return [l.btn + ' 예정일', 'D-day', '시작했으면 달력에 적어요'];
     return [phaseName(c, o.phase, o.cd), 'D-' + o.toNext, l.next + ' ' + md(t + o.toNext)];
@@ -245,7 +246,7 @@ export function activate(api) {
   // 칸을 열면 바로 이번 달 달력 (칸마다 따로 넘겨 보는 달, null 이면 오늘이 든 달)
   const cycPanel = chat => {
     let ym = null;
-    const mv = (cur, k) => { ym = addM(cur, k); n.paint(); };
+    const mv = (cur, k) => { ym = k ? addM(cur, k) : null; n.paint(); };
     const el = h('div.dch'), n = { el, chatId: chat?.id, paint: () => el.replaceChildren(...kids(cycPanelBody(live(chat), ym, mv))) };
     track('c', n); return el;
   };
@@ -289,13 +290,13 @@ export function activate(api) {
   const calView = chat => {
     const c = cyc(chat, true), t = today(chat);
     return [
-      calGrid(c, t, calYM, n => { calDay = n; M?.paint(); }, k => { calYM = addM(calYM, k); M?.paint(); }),
+      calGrid(c, t, calYM, n => { calDay = n; M?.paint(); }, k => { calYM = k ? addM(calYM, k) : ymOf(t); M?.paint(); }),
       h('div.dch-acts', api.btn('오늘 기록', { ic: 'plus', cls: 'primary', onclick: () => { calDay = t; M?.paint(); } })),
     ];
   };
-  // 달 이름 · 날짜 칸 · 범례 (서랍 칸과 달력 창이 같이 쓴다). pick(일 번호), mv(±1 달)
+  // 달 이름 · 날짜 칸 · 범례 (서랍 칸과 달력 창이 같이 쓴다). pick(일 번호), mv(±1 달, 0 이면 이번 달로)
   const calGrid = (c, t, [y, m], pick, mv) => {
-    const dd = new Set(c.diary.map(x => x.d));
+    const dd = new Set(c.diary.map(x => x.d)), now = ymOf(t), away = y !== now[0] || m !== now[1];
     const band = n => { const st = cycAt(c, n, t), p = st?.phase; if (!p || p === 'normal') return ''; return (p === 'period' ? 'p' : p === 'pms' ? 'm' : 'f') + (st.pred ? '*' : ''); };
     const first = Math.round(Date.UTC(y, m, 1) / 864e5), days = new Date(Date.UTC(y, m + 1, 0)).getUTCDate(), lead = new Date(first * 864e5).getUTCDay();
     const cells = WD.split('').map(w => h('div.dch-w', w));
@@ -303,14 +304,14 @@ export function activate(api) {
     for (let d = 1; d <= days; d++) {
       const n = first + d - 1, col = (lead + d - 1) % 7, b = band(n), ds = str(n), sx = c.sex[ds];
       let cls = 'button.dch-d';
-      if (b) { cls += '.b-' + b[0] + (b.length > 1 ? '.pred' : ''); if (col === 0 || d === 1 || band(n - 1) !== b) cls += '.s'; if (col === 6 || d === days || band(n + 1) !== b) cls += '.e'; }
+      if (b) { cls += '.b-' + b[0] + (b.length > 1 ? '.pred' : ''); if (col === 0 || d === 1 || band(n - 1).charAt(0) !== b[0]) cls += '.s'; if (col === 6 || d === days || band(n + 1).charAt(0) !== b[0]) cls += '.e'; }
       if (cycAt(c, n, t)?.phase === 'ovul') cls += '.ovul';
       if (n === t) cls += '.today'; if (n > t) cls += '.future';
-      cells.push(h(cls, { type: 'button', 'aria-label': dayLbl(n, t), onclick: () => pick(n) }, h('span', d),
+      cells.push(h(cls, { type: 'button', onclick: () => pick(n) }, h('span', d),
         sx && (sx.p || sx.r) ? h('i.dch-sx', '♥') : null, c.omega && c.supp.includes(ds) ? h('em', '💊') : null, dd.has(ds) ? h('i.dch-dm') : null));
     }
     return h('div.dch-cal',
-      h('div.dch-mon', api.iconBtn('left', '지난달', () => mv(-1)), h('b', y + '년 ' + (m + 1) + '월'), api.iconBtn('right', '다음 달', () => mv(1))),
+      h('div.dch-mon', api.iconBtn('left', '지난달', () => mv(-1)), away ? h('button.dch-ym', { type: 'button', onclick: () => mv(0) }, h('b', y + '년 ' + (m + 1) + '월'), h('small', '이번 달로')) : h('b', y + '년 ' + (m + 1) + '월'), api.iconBtn('right', '다음 달', () => mv(1))),
       h('div.dch-grid' + (c.omega ? '.om' : ''), cells),
       h('div.dch-leg' + (c.omega ? '.om' : ''), (c.omega ? [['p', '히트'], ['m', '히트 전조']] : [['p', '생리'], ['f', '가임기'], ['o', '배란일'], ['m', 'PMS']]).concat([['x', '예측'], ['d', '일기'], ['h', '관계']]).map(x => h('span.l-' + x[0], x[1]))));
   };
@@ -760,7 +761,8 @@ export function activate(api) {
 .dch-hero { --ph: var(--dim); border-radius: 14px; padding: 12px 14px; background: color-mix(in srgb, var(--ph) 16%, var(--surface)); border-left: 4px solid var(--ph); }
 .dch-hero > div { display: flex; flex-direction: column; gap: 2px; } .dch-hero b { font-size: 26px; line-height: 1.15; } .dch-hero small { color: var(--dim); font-size: 12.5px; } .dch-hero small:first-child { color: var(--text); font-weight: 600; }
 .dch-hero.mini { padding: 8px 12px; } .dch-hero.mini > div { flex-direction: row; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; } .dch-hero.mini b { font-size: 20px; }
-.dch-cal { display: flex; flex-direction: column; gap: 8px; }
+.dch-cal { display: flex; flex-direction: column; gap: 8px; } .dch-mon { min-height: 40px; }
+.dch-ym { display: inline-flex; gap: 8px; min-height: 40px; padding: 0 8px; border: 0; background: none; color: var(--text); font: inherit; cursor: pointer; align-items: center; } .dch-ym small { color: var(--accent); font-size: 12px; font-weight: 600; }
 .dch-hero.ph-period { --ph: #e2557f; } .dch-hero.ph-period.om { --ph: #e0703a; } .dch-hero.ph-ovul, .dch-hero.ph-fertile { --ph: #3aa98a; } .dch-hero.ph-pms { --ph: #9a7be0; } .dch-hero.ph-late, .dch-hero.ph-due { --ph: #d39a1f; }
 .dch-tag { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 99px; font-size: 12px; font-weight: 600; background: var(--surface2); }
 .dch-tag.t-f { background: color-mix(in srgb, #3aa98a 20%, var(--surface)); } .dch-tag.t-s { background: color-mix(in srgb, #e2557f 18%, var(--surface)); } .dch-tag.t-o { background: color-mix(in srgb, #9a7be0 20%, var(--surface)); }
