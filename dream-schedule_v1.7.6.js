@@ -1,5 +1,6 @@
 // 드림 스케줄 — 드림랜드 확장
 // 달력(날짜 일정 · 기념일) · 주간 일정 한 번에 관리 · 캐릭터 시간대 · 대화에 알려 주기 · 상태 반영 · AI로 짜기
+// 1.7.6: 여러 세계에 있는 캐릭터의 주간이 서로 덮이던 것 (드림랜드에는 지금 세계 것만 쓴다) · 드림랜드에서 고치면 날짜 일정이 반복 주간에 박히던 것 · 드림랜드 저장이 실패하면 옛 일정으로 되돌아가던 것 · 반영 중에 고친 것도 바로 반영 · 캐릭터를 넣기 전에 주간 탭을 열면 비어 있던 것
 // 1.7.5: 시차 없는 캐릭터의 빈 주간에 블록 추가 · 복사하면 나던 오류 · 「일정 가져오기」를 ×로 닫으면 다시 안 뜨던 것 · 채팅 서랍에서 다른 세계 일정을 고치면 엉뚱한 세계에 들어가던 것 · 주간 탭 캐릭터 전부 해제 · 확장을 끄면 드림 월드 등록도 뺀다 · 날짜를 끝나는 날 뒤로 옮기면 끝나는 날 비우기
 // 1.7.4: 주간 탭을 폰 시간으로 — 드림랜드 일정표와 같은 한 장 (고치는 것도 그 숫자 그대로, 상태 반영한 날짜 일정도 같이 보임). '드림랜드에서 보이는 대로' 보기는 뺐다
 // 1.7.3: 드림랜드에 쓸 때 '내 시간대' 대신 늘 폰 시간 기준 (드림랜드는 폰 시계로 읽는다) · 주간 탭 '드림랜드에서 보이는 대로' · 세계마다 '시간은 폰 시계로 (도시는 이름만)'
@@ -7,7 +8,7 @@
 // 1.7.2: 저장 실패를 알림으로
 // 1.7.1: 옆으로 넘기는 줄 위에서 세로로 스크롤하면 멈추던 것 — 그 줄에 overflow-y: hidden
 export const manifest = {
-  id: 'dream-schedule', name: '드림 스케줄', version: '1.7.5', author: 'Z',
+  id: 'dream-schedule', name: '드림 스케줄', version: '1.7.6', author: 'Z',
   description: '캐릭터들의 달력. 날짜 일정 · 기념일 · 여러 캐릭터가 함께하는 일정, 주간 일정 한 번에 관리, 사는 곳 시간대와 시차, 대화에 알려 주기와 상태 반영, AI로 한 달 · 한 주 짜기.',
 };
 
@@ -176,7 +177,26 @@ export function activate(api) {
     }));
     return out.map(cleanDay);
   };
-  const weekOf = id => D.week[id] || shiftWeek(dlSched(id)?.days || [], -dlDelta(id));
+  // 드림랜드 일정에 같이 적어 두는 표시 ds: { w: 쓴 세계, dl: 그때 시차, base: 반복 주간, out: 날짜 일정까지 끼워 실제로 쓴 것 } (base · out 은 폰 시간)
+  const markOf = id => { const m = dlSched(id)?.ds; return m && Array.isArray(m.base) && Array.isArray(m.out) ? m : null; };
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  // 드림랜드에서 고친 칸만 week 에 옮긴다. 우리가 끼운 날짜 일정은 빼고, 안 고친 칸은 week 그대로 (드림랜드는 저장할 때 빈틈을 '자유 시간'으로 채우고 글을 60자로 줄인다)
+  const mergeDL = (cur, m, week = m.base) => {
+    const key = b => b ? `${b.status}|${String(b.activity || '').replace(/\s+/g, ' ').trim().slice(0, 60)}` : '', FREE = 'online|자유 시간';
+    const line = day => { const a = Array(1440).fill(null); for (const b of day || []) a.fill(b, b.from, b.to); return a; };
+    return Array.from({ length: 7 }, (_, i) => {
+      const c = cur?.[i] || [], o = m.out[i] || [], w = week[i] || []; if (same(c, o)) return cleanDay(w.map(b => ({ ...b }))); if (!c.length) return [];
+      const C = line(c), O = line(o), B = line(m.base[i]), K = line(w), baseKeys = new Set((m.base[i] || []).map(key)), put = new Set(o.map(key).filter(k => !baseKeys.has(k))), out = [];
+      for (let t = 0; t < 1440; t++) {
+        const kc = key(C[t]), ko = key(O[t]), free = !kc || kc === FREE;
+        const b = kc === ko || put.has(kc) || (free && (!ko || ko !== key(B[t]))) ? K[t] : C[t];
+        if (b) out.push({ from: t, to: t + 1, status: b.status, activity: b.activity });
+      }
+      return cleanDay(out);
+    });
+  };
+  const dlBase = id => { const m = markOf(id), days = dlSched(id)?.days || []; return m ? mergeDL(days, m) : days; };   // 드림랜드 일정에서 우리가 끼운 날짜 일정을 뺀 것
+  const weekOf = id => D.week[id] || shiftWeek(dlBase(id), -dlDelta(id));
   const emptyWeek = () => Array.from({ length: 7 }, () => []);
   // 일정 덮어쓰기: 하루치 블록 중 [f, t) 자리를 새 블록으로
   const carve = (day, f, t, blk) => { const out = []; for (const b of day) { if (b.to <= f || b.from >= t) { out.push(b); continue; } if (b.from < f) out.push({ ...b, to: f }); if (b.to > t) out.push({ ...b, from: t }); } out.push({ ...blk, from: f, to: t }); return cleanDay(out); };
@@ -198,21 +218,45 @@ export function activate(api) {
   // 드림랜드에 쓰는 모양 (폰 시간 · 상태 반영 포함)
   const dlDays = id => { const days = shiftWeek(weekOf(id), dlDelta(id)); return cfgOf(id)?.overlay ? overlay(id, days) : days; };
   const managed = id => !!(D.week[id] || cfgOf(id)?.overlay);
-  let syncing = false;
-  const syncChar = async id => {
-    const ch = charById(id); if (!ch || !managed(id)) return;
-    const cur = ch.ext?.dreamSchedule || null, curHash = hash(cur?.days || []);
-    if (D.sync[id] && curHash !== D.sync[id] && cur?.days) D.week[id] = shiftWeek(cur.days, -dlDelta(id));   // 드림랜드에서 직접 고쳤으면 그걸 받아들인다
-    if (!D.week[id]) D.week[id] = shiftWeek(cur?.days || emptyWeek(), -dlDelta(id));
-    const days = dlDays(id);
-    const nh = hash(days); D.sync[id] = nh;
-    if (nh === curHash) return;
-    ch.ext = { ...(ch.ext || {}), dreamSchedule: { ...(cur || {}), days, on: cur?.on ?? true, at: Date.now() } };
-    try { await api.data.save('chars', ch, true); } catch (err) { console.warn('[dream-schedule] save char', err); }
+  const worldsOf = id => WL.list.map(x => x.id).filter(w => W[w] && inWorld(w, () => members().includes(id) && managed(id)));
+  // 드림랜드에서 고친 것을 그 일정을 쓴 세계로 받아들인다
+  const adopt = (id, cur) => {
+    let m = markOf(id);
+    if (!m && cur?.days) {   // 1.7.5 까지 쓴 일정: 표시가 없으니 세계마다 남긴 해시로 가린다
+      const h0 = hash(cur.days), ws = worldsOf(id);
+      if (ws.length === 1 && W[ws[0]].sync[id] && W[ws[0]].sync[id] !== h0) m = inWorld(ws[0], () => { const dl = dlDelta(id), base = shiftWeek(weekOf(id), dl); return { w: ws[0], dl, base, out: cfgOf(id)?.overlay ? overlay(id, base) : base }; });
+    }
+    if (!m || !cur?.days || same(cur.days, m.out) || !W[m.w]?.chars[id]) return;
+    inWorld(m.w, () => { D.week[id] = shiftWeek(mergeDL(cur.days, m, D.week[id] ? shiftWeek(D.week[id], m.dl) : m.base), -m.dl); save(); });
   };
-  const syncAll = async () => { if (syncing || !D) return; syncing = true; try { for (const x of WL.list) { if (!W[x.id]) continue; for (const id of inWorld(x.id, members)) await inWorld(x.id, () => syncChar(id)); inWorld(x.id, () => save()); } } finally { syncing = false; } };
-  // 상태 반영을 끄거나 관리를 그만둘 때: 내 기준 주간 일정만 남긴다
-  const release = async id => { const ch = charById(id), w = D.week[id]; if (ch && w) { const cur = ch.ext?.dreamSchedule || {}; ch.ext = { ...(ch.ext || {}), dreamSchedule: { ...cur, days: shiftWeek(w, dlDelta(id)), at: Date.now() } }; try { await api.data.save('chars', ch, true); } catch { } } };
+  const syncChar = async id => {
+    const ch = charById(id), ws = ch ? worldsOf(id) : []; if (!ws.length) return;
+    const cur = ch.ext?.dreamSchedule || null, old = markOf(id); adopt(id, cur);
+    // 드림랜드 일정은 캐릭터마다 한 벌뿐이라 지금 세계 것을 쓴다 (지금 세계에 없으면 마지막으로 쓴 세계)
+    const w = ws.includes(DID) ? DID : ws.includes(old?.w) ? old.w : ws[0];
+    const next = inWorld(w, () => {
+      if (!D.week[id]) { D.week[id] = weekOf(id); save(); }
+      const dl = dlDelta(id), base = shiftWeek(D.week[id], dl), out = dlDays(id);
+      for (const x of Object.values(W)) if (x?.sync?.[id]) delete x.sync[id];
+      return { days: out, ds: { w, dl, base, out } };
+    });
+    if (cur && same(cur.days, next.days) && same(cur.ds, next.ds)) return;
+    const prev = ch.ext, mine = { ...(cur || {}), ...next, on: cur?.on ?? true, at: Date.now() };
+    ch.ext = { ...(prev || {}), dreamSchedule: mine };
+    try { await api.data.save('chars', ch, true); }
+    catch (err) { if (ch.ext?.dreamSchedule === mine) ch.ext = prev; saveFail(err); }   // 못 썼으면 되돌려 두고 다음 반영 때 다시 쓴다
+  };
+  let syncing = null, again = false;
+  const syncAll = () => {
+    if (!D || frozen) return Promise.resolve(); if (syncing) { again = true; return syncing; }
+    return syncing = (async () => { try { do { again = false; for (const id of new Set(WL.list.flatMap(x => Object.keys(W[x.id]?.chars || {})))) await syncChar(id); } while (again && !frozen); } finally { syncing = null; } })();
+  };
+  // 스케줄에서 뺄 때: 이 세계가 쓴 일정이면 반복 주간만 남기고 표시를 지운다
+  const release = async id => {
+    const ch = charById(id), m = markOf(id); if (!ch || m?.w !== DID) return;
+    const { ds, ...cur } = ch.ext.dreamSchedule; ch.ext = { ...ch.ext, dreamSchedule: { ...cur, days: mergeDL(cur.days, m, D.week[id] ? shiftWeek(D.week[id], m.dl) : m.base), at: Date.now() } };
+    try { await api.data.save('chars', ch, true); } catch (err) { saveFail(err); }
+  };
 
   // ───────── 채팅 기억 · 로어북 (AI 짜기 재료) ─────────
   let idb = null;
@@ -540,8 +584,8 @@ Reply with ONLY one JSON object:
 
   // ── 주간 탭
   const weekView = () => {
-    const ms = members(); if (!ui.weekIds) ui.weekIds = ms.slice(0, 5);
-    const ids = ui.weekIds.filter(id => ms.includes(id)), di = ui.weekDay;
+    const ms = members(); if (!ui.weekIds && ms.length) ui.weekIds = ms.slice(0, 5);
+    const ids = (ui.weekIds || []).filter(id => ms.includes(id)), di = ui.weekDay;
     // 주간 탭은 폰 시간 (= 드림랜드 일정표). 저장은 캐릭터 현지 시간 그대로라 고친 뒤 되돌려 담는다
     const pw = id => shiftWeek(weekOf(id), dlDelta(id));
     const putPw = (id, P) => { D.week[id] = shiftWeek(P, -dlDelta(id)); save(); syncAll(); paint(); };
@@ -645,16 +689,16 @@ Reply with ONLY one JSON object:
         ms.length ? ms.map(id => { const c = cfgOf(id); return h('details.ds-mem', h('summary', dot(id, 12), h('b', nameOf(id)), h('small', `${placeOf(id)}${c.overlay ? ' · 상태 반영' : ''}`), icon('caret-down', 14)),
           h('div.ds-form',
             field('색', colorPick(c.color, v => { c.color = v; save(); paint(); })),
-            field(pc() ? '사는 곳 (이름만 · 시간은 폰 시계)' : '사는 곳 시간대', tzSelect(c.tz, v => { c.tz = v; delete D.sync[id]; save(); syncAll(); paint(); })),
+            field(pc() ? '사는 곳 (이름만 · 시간은 폰 시계)' : '사는 곳 시간대', tzSelect(c.tz, v => { c.tz = v; save(); syncAll(); paint(); })),
             field('일정 언어', sel(c.lang || 'auto', [['auto', '전체 설정 따라가기'], ['ko', '한국어'], ['en', 'English'], ['ja', '日本語'], ['zh', '中文']], v => { c.lang = v; save(); })),
             field('늘 고려할 것', h('textarea.ds-in', { rows: 2, value: c.note || '', placeholder: '예: 화요일 휴방, 새벽형, 고양이 키움', onchange: ev => { c.note = ev.target.value; save(); } })),
-            h('label.ds-tog', h('input', { type: 'checkbox', checked: !!c.overlay, onchange: async ev => { c.overlay = ev.target.checked; save(); if (!c.overlay) await release(id); await syncAll(); paint(); } }), h('span', '날짜 일정을 상태에도 반영', h('small', '그날만 드림랜드 일정을 바꿔서 "합방 중" 같은 상태가 떠요. 다음 날 원래대로 돌아와요'))),
-            h('div.ds-actions', h('button.ds-btn', { type: 'button', onclick: async () => { if (!(await api.confirm(`${nameOf(id)} — 스케줄에서 뺄까요? 드림랜드 일정은 지금 모습 그대로 남아요.`, '빼기', true))) return; if (c.overlay) { c.overlay = false; await release(id); } delete D.chars[id]; delete D.week[id]; delete D.sync[id]; save(); paint(); } }, icon('trash', 14), '빼기')))); })
+            h('label.ds-tog', h('input', { type: 'checkbox', checked: !!c.overlay, onchange: async ev => { c.overlay = ev.target.checked; save(); await syncAll(); paint(); } }), h('span', '날짜 일정을 상태에도 반영', h('small', '그날만 드림랜드 일정을 바꿔서 "합방 중" 같은 상태가 떠요. 다음 날 원래대로 돌아와요'))),
+            h('div.ds-actions', h('button.ds-btn', { type: 'button', onclick: async () => { if (!(await api.confirm(`${nameOf(id)} — 스케줄에서 뺄까요? 드림랜드에는 반복 주간 일정만 남아요.`, '빼기', true))) return; await release(id); delete D.chars[id]; delete D.week[id]; delete D.sync[id]; save(); await syncAll(); paint(); } }, icon('trash', 14), '빼기')))); })
           : h('p.ds-hint', '스케줄에 쓸 캐릭터를 넣어 주세요.'),
         h('button.ds-btn', { type: 'button', onclick: addChar }, icon('plus', 15), '캐릭터 넣기')),
       h('div.ds-card', h('div.ds-title', '시간 · 언어'),
         h('label.ds-tog', h('input', { type: 'checkbox', checked: pc(), onchange: ev => { D.cfg.phoneClock = ev.target.checked; save(); syncAll(); paint(); } }), h('span', '시간은 폰 시계로 (도시는 설정상 이름만)', h('small', '이 세계는 시차 없이 모두 폰 시계를 따라요. 정해 둔 시간대는 AI에게 "어디 사는지" 이름으로만 알려요'))),
-        field(pc() ? '내가 사는 곳 (이름만)' : '내 시간대', tzSelect(D.cfg.tz || '', v => { D.cfg.tz = v; D.sync = {}; save(); syncAll(); paint(); }, [['', `폰 시간 따라가기 (${zoneName(Intl.DateTimeFormat().resolvedOptions().timeZone)})`]])),
+        field(pc() ? '내가 사는 곳 (이름만)' : '내 시간대', tzSelect(D.cfg.tz || '', v => { D.cfg.tz = v; save(); syncAll(); paint(); }, [['', `폰 시간 따라가기 (${zoneName(Intl.DateTimeFormat().resolvedOptions().timeZone)})`]])),
         field('일정 언어', sel(D.cfg.lang, [['auto', '한국어 (기본)'], ['ko', '한국어'], ['en', 'English'], ['ja', '日本語'], ['zh', '中文']], v => { D.cfg.lang = v; save(); })),
         h('label.ds-tog', h('input', { type: 'checkbox', checked: D.cfg.holidays, onchange: ev => { D.cfg.holidays = ev.target.checked; save(); paint(); } }), h('span', '한국 공휴일 표시'))),
       h('div.ds-card', h('div.ds-title', '특별한 날'),
@@ -683,7 +727,7 @@ Reply with ONLY one JSON object:
     WL.list = WL.list.filter(x => x.id !== id); delete W[id]; pend.delete(id); stSet(wKey(id), null);
     for (const k of Object.keys(WL.hub || {})) if (WL.hub[k] === id) delete WL.hub[k];
     if (DID === id) { if (!WL.list.length) WL.list.push({ id: 'w' + uid(), name: '기본 세계' }); const next = WL.list[0].id; W[next] ||= fresh(); WL.cur = next; DID = next; D = W[next]; ui.tab = 'cal'; ui.weekIds = null; }
-    saveWL(); paint();
+    saveWL(); syncAll(); paint();
   };
   // 드림 월드 세계에 붙은 스케줄 세계 (없으면 새로 만들고 그 세계 캐릭터를 넣는다)
   const ensure = w => {
@@ -754,11 +798,11 @@ Reply with ONLY one JSON object:
         inWorld(src, () => save()); inWorld(to, () => save());
       }
     } finally { moveAsking = false; }
-    paint();
+    syncAll(); paint();
   };
   const onHub = () => { hubSync().then(() => { paint(); if (root) offerMoves(); }); };   // 스케줄 화면을 보고 있을 때만 묻는다
   window.addEventListener('dreamworld:change', onHub);
-  const switchWorld = id => { if (!W[id] || id === DID) return true; if (genLock) { api.toast('AI가 일정을 짜는 중이라 세계를 바꿀 수 없어요', 'err'); return false; } save(); WL.cur = id; DID = id; D = W[id]; saveWL(); ui.weekIds = null; paint(); return true; };
+  const switchWorld = id => { if (!W[id] || id === DID) return true; if (genLock) { api.toast('AI가 일정을 짜는 중이라 세계를 바꿀 수 없어요', 'err'); return false; } save(); WL.cur = id; DID = id; D = W[id]; saveWL(); ui.weekIds = null; syncAll(); paint(); return true; };
   const newWorld = () => {
     const name = h('input.ds-in', { placeholder: '세계 이름 (예: 마법학교, 아이돌 AU)' }), picked = new Set();
     const box = h('div.ds-chips'); const draw = () => box.replaceChildren(...(api.data.chars || []).map(c => h('button.ds-chip' + (picked.has(c.id) ? '.ds-on' : ''), { type: 'button', onclick: () => { picked.has(c.id) ? picked.delete(c.id) : picked.add(c.id); draw(); } }, c.name))); draw();
@@ -774,7 +818,7 @@ Reply with ONLY one JSON object:
       actions: [{ label: '이 세계 설정', onclick: () => { ui.tab = 'set'; paint(); } }, { label: '닫기', cls: 'primary' }] });
   };
   const worldCard = () => h('div.ds-card', h('div.ds-title', '세계'),
-    h('p.ds-hint', hubOn() ? '일정 · 기념일 · 주간이 세계마다 따로예요. 세계 이름 · 세계관 · 페르소나 · 캐릭터는 드림 월드에서 정하고, 대화방을 열면 그 방의 세계로 바뀌어요. 한 캐릭터가 여러 세계에 있으면 드림랜드 상태(주간)는 마지막으로 반영한 세계 것을 따라요.' : '캐릭터 · 일정 · 기념일 · 주간이 세계마다 따로예요. 위의 세계 단추로 바꿔요. 한 캐릭터를 여러 세계에 넣으면 드림랜드 상태(주간)는 마지막으로 반영한 세계 것을 따라요.'),
+    h('p.ds-hint', hubOn() ? '일정 · 기념일 · 주간이 세계마다 따로예요. 세계 이름 · 세계관 · 페르소나 · 캐릭터는 드림 월드에서 정하고, 대화방을 열면 그 방의 세계로 바뀌어요. 한 캐릭터가 여러 세계에 있으면 드림랜드 상태(주간)는 지금 열린 세계 것을 따라요.' : '캐릭터 · 일정 · 기념일 · 주간이 세계마다 따로예요. 위의 세계 단추로 바꿔요. 한 캐릭터를 여러 세계에 넣으면 드림랜드 상태(주간)는 지금 열린 세계 것을 따라요.'),
     hubOn() ? h('button.ds-btn', { type: 'button', onclick: () => hub().open() }, icon('globe', 14), '드림 월드 열기') : null,
     hubOn() ? null : h('label.ds-field', h('span', '세계 이름'), h('input.ds-in', { value: worldName(), onchange: e => { const v = e.target.value.trim(); if (!v) return; WL.list.find(x => x.id === DID).name = v; saveWL(); paint(); } })),
     hubOn() ? null : h('label.ds-field', h('span', '세계관 (AI가 일정을 짤 때 참고해요)'), h('textarea.ds-in', { rows: 3, value: D.cfg.world || '', onchange: e => { D.cfg.world = e.target.value.trim(); save(); } })),
