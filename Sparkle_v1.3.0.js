@@ -647,7 +647,7 @@ Reply ONLY JSON: {"people":[{"name":"","char":"","age":25,"gender":"m","cc":"kr"
   // 반지 — p.ring: '' · wait(내가 줌) · got(상대가 줌) · yes(주고받음 = 💍 · 대화 무제한 · 데이트 반값) / 한 사람에게 내 반지 3번(ringN) · 상대 반지 3번(ringT)
   const giftKeys = Object.keys(GIFTS).filter(k => k !== 'ring').join(', ');
   const ringMe = p => p.st === 'match' && !p.ring && !p.blk && p.aff >= 75 && (p.ringT || 0) < 3;
-  const ringSet = (p, c, v) => { p.ring = v; if (v === 'yes') p.ringAt = Date.now(); else delete p.ringAt; if (c) c.ring = v === 'yes'; };
+  const ringSet = (p, c, v) => { p.ring = v; if (v === 'yes') p.ringAt = Date.now(); else delete p.ringAt; delete p.ringD; if (c) c.ring = v === 'yes'; };
   const dTot = p => p?.ring === 'yes' ? Math.ceil(PRICE.date / 2) : PRICE.date, half = t => Math.ceil(t / 2);
   const affWord = a => a < 20 ? 'not interested, a bit annoyed' : a < 40 ? 'just being polite' : a < 60 ? 'curious, enjoying the talk' : a < 75 ? 'a crush, you think of them often' : a < 90 ? 'falling hard, want to be the only one' : 'in love';   // 호감 단계 (AI 만 본다)
   // 진짜 목적 (프로필과 다를 수 있다 — 숨은 정보에서 보인다)
@@ -751,22 +751,25 @@ Reply ONLY JSON: {"people":[{"name":"","char":"","age":25,"gender":"m","cc":"kr"
   const MOODCH = who => `"mood": only if this really changed how ${who} today (cheered up, hurt, flustered, cannot stop thinking about them…): the new state, one short Korean line, max 30 characters; otherwise "".`;
   const moodOf = p => p.mood?.d === today() ? p.mood.t : '';
   const moodLine = p => moodOf(p) ? `\nYour day and mood now: ${moodOf(p)}. It colours how you talk and how easily you are pleased or annoyed; mention it only if it comes up naturally.` : '';
-  // 기념일: 매칭 · 첫 데이트 · 반지부터 센 날 (기억 지우개를 썼으면 그 뒤부터) · 달력의 커플 날 · 그 사람 세계만의 날. 하루에 한 번 정한다
-  const daysFrom = ts => Math.round((Date.parse(today()) - Date.parse(dayOf(ts))) / 864e5);
-  const isAnn = n => [3, 7, 14, 22, 30, 50, 77].includes(n) || n > 0 && (n % 100 === 0 || n % 365 === 0);
+  // 며칠째인지는 늘 알려 주고 챙길지는 AI에게 맡긴다 (기억 지우개를 썼으면 그 뒤부터) · 특별한 날은 반지 기념일 · 달력의 커플 날 · 그 사람 세계만의 날. 날짜는 폰 시계 (자정에 바뀐다)
+  const calDay = ts => { const d = new Date(ts); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
+  const daysFrom = ts => Math.round((Date.parse(calDay(Date.now())) - Date.parse(calDay(ts))) / 864e5);
+  const ago0 = n => n ? `${n} day${n > 1 ? 's' : ''} ago` : 'today';
+  const sinceLine = p => { const from = p.forgot || 0, d = D.dates[p.id]?.past?.find(x => x.end > from), L = [p.mAt && `you matched ${ago0(daysFrom(Math.max(p.mAt, from)))}`, d && `your first date was ${ago0(daysFrom(d.end))}`, p.ring === 'yes' && p.ringAt && `you exchanged rings 💍 ${ago0(daysFrom(p.ringAt))}`].filter(Boolean);
+    return L.length ? `\nYou and the user: ${L.join('; ')}. If it is a moment you would care about (a week, a month, a hundred days…), you may bring it up once in your own way; noticing, forgetting or not caring is up to you.` : ''; };
+  const ringDay = p => { const n = p.ring === 'yes' && p.ringAt ? daysFrom(p.ringAt) : 0; return n > 0 && ([7, 30, 50].includes(n) || n % 100 === 0 || n % 365 === 0) ? n : 0; };
+  // 반지 기념일은 대화창에 한 줄로 알린다 (하루 한 번)
+  const ringDays = () => { let ch = false; for (const p of ppl()) { const n = p.st === 'match' && !p.blk && !p.frz && ringDay(p), c = n && D.chats[p.id], d = calDay(Date.now()); if (!c || p.ringD === d) continue; p.ringD = d; sys(c, `💍 오늘은 반지를 나눈 지 ${n % 365 ? `${n}일` : `${n / 365}년`}이에요`); ch = true; } return ch; };
   const CDAY = { '01-01': "New Year's Day", '02-14': "Valentine's Day", '03-14': 'White Day (candy for the one you like)', '04-14': 'Black Day (singles eat black bean noodles)', '05-14': 'Rose Day (couples give roses)', '06-14': 'Kiss Day', '10-31': 'Halloween', '11-11': 'Pepero Day (Koreans give chocolate sticks)', '12-24': 'Christmas Eve', '12-25': 'Christmas', '12-31': "New Year's Eve" };
-  const annOf = p => { const from = p.forgot || 0, d = D.dates[p.id]?.past?.find(x => x.end > from);
-    for (const [ts, t] of [[p.ring === 'yes' && p.ringAt, 'you and the user became a ring couple 💍'], [d?.end, 'your first date with the user'], [p.mAt && Math.max(p.mAt, from), 'you and the user matched']]) { const n = ts ? daysFrom(ts) : 0; if (isAnn(n)) return `${n} days since ${t}`; }
-    return ''; };
-  const annToday = p => { const d = today(); if (p.ann?.d === d) return p.ann.t ? p.ann : null;
-    const t = annOf(p), md = d.slice(5), old = p.wd?.find(x => x.d.slice(5) === md), own = !!old || p.mAt && daysFrom(p.mAt) >= 2 && !(p.wd?.length && Date.parse(d) - Date.parse(p.wd.at(-1).d) < 10 * 864e5) && Math.random() < 0.08;
-    p.ann = t ? { d, k: 'count', t, r: p.type === 'clingy' || Math.random() < Math.min(0.95, 0.3 + p.aff / 140) ? 1 : 0 } : CDAY[md] ? { d, k: 'cal', t: CDAY[md], r: 1 } : own ? { d, k: 'own', t: old ? `"${old.t}", a special day in your own world or life` : 'a special day in your own world or life', new: old ? 0 : 1, r: 1 } : { d, t: '', r: 0 };
+  const annToday = p => { const d = calDay(Date.now()); if (p.ann?.d === d && p.ann.k !== 'count') return p.ann.t ? p.ann : null;
+    const n = ringDay(p), md = d.slice(5), old = p.wd?.find(x => x.d.slice(5) === md), own = !!old || p.mAt && daysFrom(p.mAt) >= 2 && !(p.wd?.length && Date.parse(d) - Date.parse(p.wd.at(-1).d) < 10 * 864e5) && Math.random() < 0.08;
+    p.ann = n ? { d, k: 'ring', t: `${n} days since you and the user exchanged rings 💍` } : CDAY[md] ? { d, k: 'cal', t: CDAY[md] } : own ? { d, k: 'own', t: old ? `"${old.t}", a special day in your own world or life` : 'a special day in your own world or life', new: old ? 0 : 1 } : { d, t: '' };
     return p.ann.t ? p.ann : null; };
   const annNew = p => { const a = annToday(p); return !!a?.new && !a.sent; };   // 그 사람 세계의 날은 AI가 지어서 이름을 돌려준다
   const annTxt = (p, a) => `Today is ${a.t}${a.k === 'cal' && p.genre && p.genre !== 'modern' ? " in the user's world (if yours has no such day, you only heard of it on Sparkle)" : ''}.`;
   const annInv = p => ` Invent one that truly fits you (a festival, a holy day, a guild or family day, the day something big happened…) with a small custom${p.wd?.length ? `; not ${p.wd.map(x => `"${x.t}"`).join(', ')}` : ''}, and put its Korean name in "dayKo".`;
-  const annLine = p => { const a = annToday(p); return !a || a.sent ? '' : a.r ? `\n${annTxt(p, a)}${a.new ? annInv(p) : a.k === 'count' ? ' You remember.' : ''} Bring it up your own way (shy, casual, teasing, pretending not to care…), no formal congratulations. If you really like them, a "gift" or asking for a date fits today.` : `\n${annTxt(p, a)} But you forgot. Do not mention it unless the user does; then react the way you would.`; };
-  const annDone = (p, out) => { const a = p.ann; if (a?.d !== today() || !a.t || !a.r || a.sent) return; a.sent = Date.now(); const nm = clip(String(out.dayKo || '').trim(), 30); if (a.new && nm) { a.new = 0; a.t = `"${nm}", a special day in your own world or life`; p.wd = [...(p.wd || []), { d: a.d, t: nm }].slice(-12); } };
+  const annLine = p => { const a = annToday(p); return !a || a.sent && a.new ? '' : `\n${annTxt(p, a)}${a.sent ? ' You already had your chance to bring it up: do not raise it again unless the user does.' : `${a.new ? annInv(p) : ''} Whether you bring it up, how, or whether it slipped your mind is up to you — your personality and how you feel about the user; no formal congratulations. If you really like them, a "gift" or asking for a date fits today.`}`; };
+  const annDone = (p, out) => { const a = p.ann; if (a?.d !== calDay(Date.now()) || !a.t || a.sent) return; a.sent = Date.now(); const nm = clip(String(out.dayKo || '').trim(), 30); if (a.new && nm) { a.new = 0; a.t = `"${nm}", a special day in your own world or life`; p.wd = [...(p.wd || []), { d: a.d, t: nm }].slice(-12); } };
   // 게시판에서 내 익명 글을 알아본 매칭 상대 (3일 안에 한 번 물어본다)
   const susOf = p => p.sus && !p.sus.said && Date.now() - p.sus.ts < 3 * 864e5 ? p.sus : null;
   const susLine = p => { const u = susOf(p); return u ? `\nOn the anonymous Sparkle board you saw a ${u.k} by "${u.nick}": "${u.t}". You suspect it is the user${u.why ? ` (${u.why})` : ''}, but you are not sure. Ask, tease, hint or test them about it in your own way, unless the user's last message is about something serious; then set "susAsk": true.` : ''; };
@@ -785,7 +788,7 @@ ${meProfile()}
 ${memSection(p, c)}
 ## Now
 ${nowText(c.skew || 0)}.${gap && !c.thaw && Date.now() - gap.ts > 6 * 36e5 && mode !== 'first' ? ` The user's last message was ${ago(gap.ts)} ago.` : ''}${c.ignored ? ' You left the user on read last time.' : ''}${c.knew ? ` You secretly checked (${ago(c.knew.ts)} ago) and saw the user was texting ${c.knew.n} other people besides you — they don't know you checked.` : ''}
-${misLine(c)}${dateLine(p, c)}${peekLine(p, c)}${itemLine(p, c)}${fin0 ? '' : moodLine(p) + annLine(p) + susLine(p)}
+${misLine(c)}${dateLine(p, c)}${peekLine(p, c)}${itemLine(p, c)}${fin0 ? '' : moodLine(p) + sinceLine(p) + annLine(p) + susLine(p)}
 ## Rules
 - ${langLine(p)} Text like a real person on a dating app: 1 to 3 short messages ("msgs"). Emojis and slang fit your personality.
 ${newDay ? `- "mood": first decide how your day has been: one short Korean line, max 30 characters, from your own job, world and life (this time ${dayPick(p)}; small and concrete, no big drama${p.mood ? `; not like last time: "${p.mood.t}"` : ''}). Let it colour this reply without announcing it.\n` : fin0 ? '' : `- ${MOODCH('you feel')}\n`}${fin0 ? '' : FRESH() + '\n'}- "aff" (-10..+5): ${AFFR()} Gifts are already counted.${NEU()}
@@ -831,7 +834,7 @@ ${last.map(m => `${m.from === 'me' ? 'USER' : 'YOU'}: ${m.gift ? `[sent a gift: 
   const reply = async (id, { mode = 'normal', photos = [], about = '' } = {}) => {
     const p = D.ppl[id], c = D.chats[id]; if (!p || !c || busy.has(id) || p.st === 'left' || p.frz) return; busy.add(id); paint(); const wid = DID;
     try {
-      const msg = mode === 'plea' ? `The user blocked you. You paid ${PRICE.last} sparkles to send ONE last message before it ends: plead, hold on, apologize, argue, get angry, curse or say goodbye, whatever fits you and your feelings.` : mode === 'judge' ? `You blocked the user and left (your affection hit 0). They paid ${PRICE.last} sparkles to send you ONE last message (the latest above). By your personality and feelings: "unblock": true to give them one more chance, or false to end it for good. You may answer in "msgs" or send nothing.` : mode === 'count' ? `You just paid ${PRICE.peek} sparkles to secretly check how many people the user is texting right now: ${c.knew?.n ?? 0} other people besides you. React — or not — in character: keep it to yourself, tease, fish for more, sulk or get jealous; whatever fits you and your feelings.` : mode === 'peek' ? `You just paid ${PRICE.more} sparkles to unlock one of the user's locked profile photos — it is attached${about ? ` (the user described it as: ${clip(about, 200)})` : ''}. Look at it and react honestly in your messages, in character.` : IMODE[mode] || (mode === 'ann' ? 'Text the user first about today (see "Now").' : mode === 'spot' ? 'You just saw that board post (see "Now"). Text the user first about it.' : mode === 'first' ? 'You just matched. Send the first message.' : mode === 'nudge' ? 'The user paid sparkles to poke you for a reply. You see it now. Reply — sorry, playful, flustered or still cold — or keep ignoring them if that is who you are and how you feel ("ignore": true).' : mode === 'ping' ? 'Some hours passed. Text the user first because you want to (about your day, a thought of them, a question).' : mode === 'day' ? (c.msgs.filter(m => m.from !== 'sys').at(-1)?.from === 'me' ? 'A whole day passed since the user\'s last message and you never answered. Answer now (sorry, busy, or still cold), or keep ignoring with "ignore".' : 'A whole day passed and the user never replied to you. React (double text, tease, or sulk).') : 'Reply to the user.');
+      const msg = mode === 'plea' ? `The user blocked you. You paid ${PRICE.last} sparkles to send ONE last message before it ends: plead, hold on, apologize, argue, get angry, curse or say goodbye, whatever fits you and your feelings.` : mode === 'judge' ? `You blocked the user and left (your affection hit 0). They paid ${PRICE.last} sparkles to send you ONE last message (the latest above). By your personality and feelings: "unblock": true to give them one more chance, or false to end it for good. You may answer in "msgs" or send nothing.` : mode === 'count' ? `You just paid ${PRICE.peek} sparkles to secretly check how many people the user is texting right now: ${c.knew?.n ?? 0} other people besides you. React — or not — in character: keep it to yourself, tease, fish for more, sulk or get jealous; whatever fits you and your feelings.` : mode === 'peek' ? `You just paid ${PRICE.more} sparkles to unlock one of the user's locked profile photos — it is attached${about ? ` (the user described it as: ${clip(about, 200)})` : ''}. Look at it and react honestly in your messages, in character.` : IMODE[mode] || (mode === 'ann' ? 'Text the user first. Today is a special day (see "Now").' : mode === 'spot' ? 'You just saw that board post (see "Now"). Text the user first about it.' : mode === 'first' ? 'You just matched. Send the first message.' : mode === 'nudge' ? 'The user paid sparkles to poke you for a reply. You see it now. Reply — sorry, playful, flustered or still cold — or keep ignoring them if that is who you are and how you feel ("ignore": true).' : mode === 'ping' ? 'Some hours passed. Text the user first because you want to (about your day, a thought of them, a question).' : mode === 'day' ? (c.msgs.filter(m => m.from !== 'sys').at(-1)?.from === 'me' ? 'A whole day passed since the user\'s last message and you never answered. Answer now (sorry, busy, or still cold), or keep ignoring with "ignore".' : 'A whole day passed and the user never replied to you. React (double text, tease, or sulk).') : 'Reply to the user.');
       const out = json(await T('대화 답장', () => ask(chatSys(p, c, mode), msg, 1500, photos)));
       inWorld(wid, () => applyReply(p, c, out, mode)); return true;
     } catch (err) { api.toast(`${p.name}님 답장을 못 받았어요: ${err?.message || err}`, 'err'); }
@@ -878,7 +881,7 @@ ${last.map(m => `${m.from === 'me' ? 'USER' : 'YOU'}: ${m.gift ? `[sent a gift: 
   const banned = () => (D.ban || 0) > Date.now();
   // 15초마다: 읽을 때가 된 메시지 · 내 좋아요 확인 · 내가 막은 상대의 최후의 메시지 · 정지 풀림
   const tick = () => {
-    if (!D) return; const now = Date.now(); let ch = false;
+    if (!D) return; const now = Date.now(); let ch = ringDays();
     for (const [id, c] of Object.entries(D.chats)) {
       const p = D.ppl[id]; if (!p) continue;
       if (c.due && c.due <= now && !busy.has(id) && !p.blk && !p.frz && p.st === 'match' && !banned()) readNow(id);
@@ -1224,7 +1227,7 @@ You write a romance story scene: a real date between the user and ${p.name}, ins
 ## ${p.name}
 ${pLine(p)}${p.cid ? '' : `\nLooks: ${p.look}`}
 ${originLine(p)}
-${p.trueLook && !known(p) ? `${HIDE[p.hide || 'open']} Rarely, your disguise may slip a little in the scene (${p.leak || 'a hint of your true form'}) — ${p.hide === 'never' ? 'you rush to hide it' : 'you may laugh it off or hide it'}.\n` : ''}${realLine(p)}Affection for the user: ${Math.round(p.aff)}/100 (${affWord(p.aff)}).${moodOf(p) ? ` ${p.name}'s day and mood now: ${moodOf(p)}.` : ''}${(a => a?.r && !a.new ? ` ${annTxt(p, a)} Let it touch the date if it fits.` : '')(annToday(p))}${peekLine(p, c)}${itemLine(p, c || {}, true)}
+${p.trueLook && !known(p) ? `${HIDE[p.hide || 'open']} Rarely, your disguise may slip a little in the scene (${p.leak || 'a hint of your true form'}) — ${p.hide === 'never' ? 'you rush to hide it' : 'you may laugh it off or hide it'}.\n` : ''}${realLine(p)}Affection for the user: ${Math.round(p.aff)}/100 (${affWord(p.aff)}).${moodOf(p) ? ` ${p.name}'s day and mood now: ${moodOf(p)}.` : ''}${(a => a && !a.new ? ` ${annTxt(p, a)} Let it touch the date if it fits.` : '')(annToday(p))}${peekLine(p, c)}${itemLine(p, c || {}, true)}
 ## The user
 ${meProfile()}
 ${c?.sum ? `\n## Their story so far (memory)\n${c.sum}\n` : ''}${x.sum ? `\n## Earlier in this date (summary)\n${x.sum}\n` : ''}
@@ -2433,7 +2436,7 @@ Reply ONLY JSON: {"description":"","personality":"","scenario":"","first_mes":""
         it('⋯ 메뉴', '아이템, 기억, 차단, 신고, 매칭 삭제가 있어요. 나를 차단하고 나간 사람에게도 🪶 불사조 깃털은 쓸 수 있어요.'),
         it('기억', `상대가 나와의 일을 기억하는 요약이에요. 한 사람당 ${MEM_MAX.toLocaleString()}자(약 3,000토큰)까지 영어로 쌓이고, 넘치면 오래된 것부터 압축해요. 줄마다 고치거나 지울 수 있어요.`),
         it('하루 기분', '상대마다 그날그날 기분이 달라서 같은 말에도 반응이 달라요. 대화나 데이트를 하다가 바뀌기도 해요. 🔮 속마음 구슬로 볼 수 있어요.'),
-        it('기념일', '매칭, 첫 데이트, 반지를 나눈 날부터 3 · 7 · 14 · 22 · 30 · 50 · 77일, 100일마다, 1년마다 챙겨요. 호감이 낮으면 잊어버리기도 해요. 밸런타인데이나 크리스마스 같은 날, 그 사람 세계만의 특별한 날도 있어요.'),
+        it('기념일', '매칭이나 첫 데이트가 며칠째인지 상대도 알고 있어서, 챙길지 잊을지는 성격대로예요. 반지를 나눈 사이는 7 · 30 · 50일, 100일마다, 1년마다 대화창에 알려 줘요. 밸런타인데이나 크리스마스 같은 날(폰 날짜 기준), 그 사람 세계만의 특별한 날도 있어요.'),
         it('들키기', '내가 게시판에 쓴 글을 매칭 상대가 알아보고 물어볼 때가 있어요.'),
         hd('데이트'),
         it('신청', '둘이 합해 ', c(P.date), `이고 보통 반씩 내요. 기본 ${DATE_MIN / 60}시간이에요.`),
@@ -2567,7 +2570,7 @@ Reply ONLY JSON: {"description":"","personality":"","scenario":"","first_mes":""
         field('사진', sel(PICS, cfg.pics, v => set('pics', v)), hasIll() ? '' : '드림랜드 삽화 설정이 없으면 글로만 보여요'),
         cfg.pics === 'auto' ? tog('게시판 글 사진도 자동으로 그리기', cfg.bpic !== false, v => set('bpic', v), '끄면 글 사진은 눌러서 그려요') : null,
         cfg.pics === 'auto' ? tog('게시판 댓글 사진도 자동으로 그리기', !!cfg.cpic, v => set('cpic', v), '끄면 댓글 사진은 눌러서 그려요') : null,
-        tog('먼저 말 걸기 (선톡)', cfg.first, v => set('first', v), '상대가 먼저 좋아요를 눌렀으면 상대가 먼저 말을 걸어요 · 끄면 늘 내가 먼저'),
+        tog('먼저 말 걸기 (선톡)', cfg.first, v => set('first', v), '매칭 뒤 첫 메시지(상대가 먼저 좋아요를 눌렀을 때)와 그 뒤의 선톡(한동안 조용할 때 · 특별한 날 · 게시판 글을 알아봤을 때) 모두예요 · 끄면 늘 내가 먼저 · 블라인드 쪽지는 상관없어요'),
         tog('유저 편향 방지', !!cfg.neutral, v => set('neutral', v), '켜면 상대가 내 편을 들어 주지 않고 성격 · 호감도대로만 반응해요 · 호감도도 쉽게 오르지 않아요 (대화 · 데이트 · 쪽지 · 게시판)'),
         tog('대화 기억', cfg.memOn, v => set('memOn', v), '긴 대화와 쪽지는 요약해서 기억해 둬요 · 기억 탭에서 보고 고쳐요'),
         field('스파클 배경', h('textarea.spk-in', { rows: 2, value: cfg.world, placeholder: '비우면 지금 현실 같은 세상', onchange: e => { cfg.world = e.target.value.trim(); save(); } }), '모든 세계가 같이 쓰는 앱이라 세계관은 여기 따로')),
@@ -2650,7 +2653,7 @@ Reply ONLY JSON: {"description":"","personality":"","scenario":"","first_mes":""
   const pings = () => {
     if (!D.cfg.first || Date.now() - ui.ping < 30 * 60000) return; ui.ping = Date.now();
     const cand = ppl().filter(p => p.st === 'match' && !p.blk && !p.frz && p.aff >= 50 && !busy.has(p.id)).filter(p => { const c = D.chats[p.id], l = c && lastOf(c.msgs); return c && !c.wait && turnsLeft(c) > 0 && l && Date.now() - l.ts > 6 * 36e5; });
-    const an = ppl().filter(p => p.st === 'match' && !p.blk && !p.frz && p.aff >= 40 && !busy.has(p.id)).filter(p => { const c = D.chats[p.id], l = c && lastOf(c.msgs), a = l && annToday(p); return a?.r && !a.sent && !c.wait && !c.due && turnsLeft(c) > 0 && Date.now() - l.ts > 10 * 6e4; });   // 오늘이 기념일이고 기억하는 사람 먼저
+    const an = ppl().filter(p => p.st === 'match' && !p.blk && !p.frz && p.aff >= 40 && !busy.has(p.id)).filter(p => { const c = D.chats[p.id], l = c && lastOf(c.msgs), a = l && annToday(p); return a && !a.sent && !c.wait && !c.due && turnsLeft(c) > 0 && Date.now() - l.ts > 10 * 6e4; });   // 오늘이 특별한 날인 사람 먼저
     const p = an.length ? rnd(an) : cand.length && Math.random() < 0.5 ? rnd(cand) : null; if (p) setTimeout(() => reply(p.id, { mode: an.length ? 'ann' : 'ping' }), 2500);
   };
 
@@ -2666,7 +2669,7 @@ Reply ONLY JSON: {"description":"","personality":"","scenario":"","first_mes":""
   // ───────── 페이지 ─────────
   const PID = api.page({ id: 'main', label: '스파클', icon: 'layers', render: async r => {
     root = r; await ready; railCls(); await hubSync();   // 스파클 화면에서는 드림랜드 하단바를 접는다 (손잡이로 잠깐 열기 · 끄기는 Z Tools)
-    daily(); expire(); markRead(ui.view); paint(); pings();
+    daily(); expire(); if (ringDays()) save(); markRead(ui.view); paint(); pings();
   } });
   api.on('route', p => { if (p !== PID) { root = null; tabsEl = null; document.documentElement.classList.remove('spk-page', 'spk-peek'); } });
   const tickT = setInterval(() => { try { tick(); } catch (err) { console.warn('[dream-sparkle] tick', err); } }, 15000);   // 읽음 · 좋아요 · 최후의 메시지 · 정지 풀림
