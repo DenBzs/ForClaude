@@ -3,7 +3,7 @@
 // 기록은 대화방마다 확장 저장소에 남는다 (앱 데이터 · 드림 월드는 건드리지 않는다). 날짜는 그 방의 이야기 시계, 없으면 오늘.
 // 주기는 방마다 스토리 · 실제 모드를 고른다. 실제 기록은 한 벌을 모든 방이 같이 보고 날짜는 늘 현실 날짜다.
 export const manifest = {
-  id: 'dream-cycle-hypno', name: '주기 · 최면', version: '1.2.0', author: 'Z',
+  id: 'dream-cycle-hypno', name: '주기 · 최면', version: '1.3.0', author: 'Z',
   description: '대화방 서랍에 주기(생리 · 배란 · 오메가 히트) 칸과 최면 칸을 더한다. 방마다 따로 켜고, 켜 두면 캐릭터가 알고 반응한다.',
 };
 
@@ -119,7 +119,9 @@ export function activate(api) {
     c.dur = Math.min(int(c.dur, 1, 14, 5), c.len - 1);
     c.sex = Object.fromEntries(Object.entries(obj(c.sex) ? c.sex : {}).filter(([k, v]) => isDate(k) && obj(v))
       .map(([k, v]) => [k, { p: int(v.p, 0, 20, 0), r: int(v.r, 0, 20, 0) }]).filter(([, v]) => v.p || v.r));
+    c.memo = Object.fromEntries(Object.entries(obj(c.memo) ? c.memo : {}).filter(([k, v]) => isDate(k) && typeof v === 'string' && v.trim()).map(([k, v]) => [k, v.slice(0, MEMO)]));
   };
+  const MEMO = 200;   // 하루 특이사항 글자 수
   const fixSet = c => {
     c.on = !!c.on;
     if (c.who !== 'pick') c.who = 'all';
@@ -158,21 +160,22 @@ export function activate(api) {
     if (!obj(r.me)) r.me = {};
     const q = r.me; if (!fixed.has(q)) { fixSet(q); q.share = q.share === true; fixed.add(q); }
     const c = { me: true, omega: false, supp: [], diary: [] }, link = (k, o) => Object.defineProperty(c, k, { get: () => o()[k], set: v => { o()[k] = v; } });
-    for (const k of ['starts', 'ends', 'dur', 'sex', 'auto', 'exps']) link(k, meRec);
+    for (const k of ['starts', 'ends', 'dur', 'sex', 'memo', 'auto', 'exps']) link(k, meRec);
     Object.defineProperty(c, 'len', { get: () => meLen(meRec()), set: v => { const me = meRec(); me.len = v; me.auto = false; } });
     for (const k of ['on', 'share', 'who', 'pick', 'react']) link(k, () => q);
     return c;
   };
   const cyc = (chat, make) => isMe(chat) ? cycMe(room(chat.id)) : cycS(chat, make);
-  // 날짜 기록 한 칸 읽고 쓰기. 키: s|시작일 · e|시작일(→끝난 날) · u|억제제 날 · x|관계 날(→[피임함, 안 함])
+  // 날짜 기록 한 칸 읽고 쓰기. 키: s|시작일 · e|시작일(→끝난 날) · u|억제제 날 · x|관계 날(→[피임함, 안 함]) · m|특이사항 날(→글)
   const getK = (c, k) => {
     const [t, d] = k.split('|');
-    return t === 's' ? c.starts.includes(d) : t === 'e' ? c.ends[d] || '' : t === 'u' ? c.supp.includes(d) : c.sex[d] ? [c.sex[d].p || 0, c.sex[d].r || 0] : null;
+    return t === 's' ? c.starts.includes(d) : t === 'e' ? c.ends[d] || '' : t === 'u' ? c.supp.includes(d) : t === 'm' ? c.memo[d] || '' : c.sex[d] ? [c.sex[d].p || 0, c.sex[d].r || 0] : null;
   };
   const setK = (c, k, v) => {
     const [t, d] = k.split('|');
     if (t === 's' || t === 'u') { const a = t === 's' ? c.starts : c.supp, i = a.indexOf(d); if (v && i < 0) { a.push(d); a.sort(); } else if (!v && i >= 0) a.splice(i, 1); }
     else if (t === 'e') { if (v) c.ends[d] = v; else delete c.ends[d]; }
+    else if (t === 'm') { if (v && v.trim()) c.memo[d] = v; else delete c.memo[d]; }
     else if (Array.isArray(v) && (v[0] || v[1])) c.sex[d] = { p: v[0], r: v[1] }; else delete c.sex[d];
   };
   // 바꾸면서 그때 마지막 메시지와 바꾸기 전 값을 적어 둔다 (분기할 때 분기점 뒤 변경을 거꾸로 되돌린다)
@@ -257,26 +260,30 @@ export function activate(api) {
     }
     return out.slice(-max);
   };
+  // 대화에 넣을 특이사항: 오늘과 앞의 이틀
+  const memoLines = (c, t) => [0, 1, 2].filter(i => c.memo[str(t - i)]).map(i => (i ? i + ' day(s) ago' : 'today') + ': "' + clip(c.memo[str(t - i)], MEMO) + '"');
   // 아는 캐릭터 (이 방 캐릭터 중)
   const seers = (c, chat) => { const ids = roomChars(chat); return c.who === 'all' ? ids : ids.filter(id => c.pick.includes(id)); };
 
   // 대화에 넣을 글 (영어)
   const cycPrompt = chat => {
     const c = cyc(chat); if (!c || !c.on || !c.share) return '';
-    const t = today(chat), o = cycNow(c, t); if (!o) return '';
+    const t = today(chat), o = cycNow(c, t), ml = memoLines(c, t); if (!o && !ml.length) return '';
     const who = seers(c, chat).map(nameOf); if (!who.length) return '';
     const u = userName(chat), w = c.omega ? 'heat' : 'period';
     let s;
-    if (o.phase === 'late') s = u + "'s " + w + ' is ' + o.late + ' day(s) LATE.';
+    if (!o) s = 'No cycle dates logged yet.';
+    else if (o.phase === 'late') s = u + "'s " + w + ' is ' + o.late + ' day(s) LATE.';
     else if (o.phase === 'due') s = u + "'s " + w + ' is due today.';
     else if (o.phase === 'period') s = c.omega ? 'IN HEAT, day ' + o.cd + ' of ~' + o.dur + ' (fever, strong pheromones, restless desire, very fertile).' : u + ' is on their period, day ' + o.cd + ' of ~' + o.dur + ' (cramps, fatigue, cravings likely).';
     else if (o.phase === 'ovul') s = 'Ovulation day (most fertile).';
     else if (o.phase === 'fertile') s = 'Fertile window' + (o.toOv > 0 ? ', ovulation in ~' + o.toOv + ' day(s)' : '') + '.';
     else if (o.phase === 'pms') s = c.omega ? 'Pre-heat: heat expected in ~' + o.toNext + ' day(s) (warm, restless, scent getting stronger).' : 'PMS: period expected in ~' + o.toNext + ' day(s) (moody, bloated, cravings likely).';
     else s = 'Ordinary day; next ' + w + ' in ~' + o.toNext + ' day(s).';
-    if (c.omega) s = u + ' is an OMEGA (omegaverse). ' + s + (o.supp ? ' Took suppressants today (symptoms and scent dulled).' : '');
+    if (c.omega) s = u + ' is an OMEGA (omegaverse). ' + s + (o?.supp ? ' Took suppressants today (symptoms and scent dulled).' : '');
     const sl = sexLines(c, recOf(c, t), t, 6);
     if (sl.length) s += ' Sex logged in the app this cycle (who it was with is not recorded; the story tells): ' + sl.join('; ') + '.';
+    if (ml.length) s += ' ' + u + "'s own notes on their condition (true in the story; how " + u + ' feels and acts is still theirs to write): ' + ml.join('; ') + '.';
     const r = c.react === 'know' ? 'They know, but it stays background; bring it up only when it naturally fits.'
       : c.react === 'lots' ? 'It is often on their mind: it comes up often and shapes what they say and do, though not every line.'
         : 'Now and then it shows that they know, when it fits; not every reply.';
@@ -298,7 +305,7 @@ export function activate(api) {
     return h('div.dch-seg', [[false, '스토리'], [true, '실제']].map(x => h('button' + (x[0] === me ? '.on' : ''), { type: 'button', 'aria-pressed': x[0] === me ? 'true' : 'false', onclick: go(x[0]) }, x[1])));
   };
   // 실제 기록을 이 방의 스토리 기록으로 베껴 온다 (한 번 베끼고 이어지지 않는다). 이야기 날짜가 다르면 오늘끼리 맞춰 옮긴다
-  const copyMe = (chat, sex) => {
+  const copyMe = (chat, sex, memo) => {
     const me = meRec(), c = cycS(chat, true), now = realDay(), mv = today(chat) - now, to = ds => str(num(ds) + mv);
     const from = me.starts.filter(ds => num(ds) <= now).slice(-3), want = new Set(from.map(to));
     for (const ds of [...c.starts]) { rec(c, chat, 'e|' + ds, ''); if (!want.has(ds)) rec(c, chat, 's|' + ds, false); }
@@ -309,23 +316,29 @@ export function activate(api) {
       for (const ds of Object.keys(c.sex)) rec(c, chat, 'x|' + ds, null);
       for (const [ds, x] of Object.entries(me.sex)) { const n = num(ds); if (n >= a && n <= now) rec(c, chat, 'x|' + to(ds), [x.p, x.r]); }
     }
+    if (memo) {
+      const a = from.length ? num(from[0]) : now;
+      for (const ds of Object.keys(c.memo)) rec(c, chat, 'm|' + ds, '');
+      for (const [ds, x] of Object.entries(me.memo)) { const n = num(ds); if (n >= a && n <= now) rec(c, chat, 'm|' + to(ds), x); }
+    }
     c.on = true; changed('c'); api.toast('실제 기록을 이 방으로 받아왔어요');
   };
   const askCopy = chat => {
-    let sex = false, done = false;
+    let sex = false, memo = false, done = false;
     const c = cycS(chat, true), body = h('div.dch.dch-win');
     const paint = () => body.replaceChildren(...kids([
       tip('실제 기록(최근 3번)과 주기 길이 · 기간을 이 방의 스토리 기록으로 복사해요. 실제 기록은 그대로이고, 나중에 적은 건 다시 받아와야 들어와요.'),
       today(chat) !== realDay() ? tip('이야기 날짜가 현실과 달라서, 오늘이 똑같이 주기 며칠째가 되도록 날짜를 옮겨요.') : null,
       c.omega ? tip('이 방은 오메가 모드라 생리 기록이 히트로 보여요.') : null,
       row('💗 관계 기록도', '받아온 주기만 · 이 방의 관계 기록을 대신해요', sw(sex, () => { sex = !sex; paint(); }, '관계 기록도')),
+      row('📝 특이사항도', '받아온 주기만 · 이 방의 특이사항을 대신해요', sw(memo, () => { memo = !memo; paint(); }, '특이사항도')),
       c.starts.length ? tip('이 방에 있던 시작 · 끝 기록은 받아온 것으로 바뀌어요.') : null,
       tip(c.share ? '받아온 기록은 아는 캐릭터에게 보이고, 대화와 함께 AI로 전송돼요.' : '지금은 캐릭터가 알기가 꺼져 있어서 대화에는 안 들어가요.'),
     ]));
     paint(); M?.close();
     askM?.close(); askM = api.modal({ title: '실제 기록 받아오기', body, onClose: () => { askM = null; }, actions: [
       { label: '취소' },
-      { label: '받아오기', cls: 'primary', onclick: () => { if (done) return; done = true; copyMe(chat, sex); return true; } },
+      { label: '받아오기', cls: 'primary', onclick: () => { if (done) return; done = true; copyMe(chat, sex, memo); return true; } },
     ] });
   };
   const copyBtn = chat => meRec().starts.some(ds => num(ds) <= realDay()) ? api.btn('실제 기록 받아오기', { onclick: once(() => askCopy(live(chat))) }) : null;
@@ -358,6 +371,7 @@ export function activate(api) {
       h('div.dch-date', T(dayLbl(t, -1)), h('small', !c.me && storyOn(chat) ? '이야기 시계' : '오늘 날짜')),
       h('div.dch-hero.mini.ph-' + (o ? o.phase : 'none') + (c.omega ? '.om' : ''), h('div', h('small', hr[0]), h('b', hr[1]), h('small', hr[2]))),
       chips.length ? h('div.dch-chips', chips.map(x => h('span.dch-tag.t-' + x[0], x[1]))) : null,
+      c.memo[str(t)] ? tip('📝 ' + c.memo[str(t)]) : null,
       !c.me && !o ? copyBtn(chat) : null,
       calGrid(c, t, ym || ymOf(t), n => cycCal(chat, n), k => mv(ym || ymOf(t), k)),
       h('div.dch-acts',
@@ -398,25 +412,26 @@ export function activate(api) {
       if (cycAt(c, n, t)?.phase === 'ovul') cls += '.ovul';
       if (n === t) cls += '.today'; if (n > t) cls += '.future';
       cells.push(h(cls, { type: 'button', onclick: () => pick(n) }, h('span', d),
-        sx && (sx.p || sx.r) ? h('i.dch-sx', '♥') : null, c.omega && c.supp.includes(ds) ? h('em', '💊') : null, dd.has(ds) ? h('i.dch-dm') : null));
+        sx && (sx.p || sx.r) ? h('i.dch-sx', '♥') : null, c.omega && c.supp.includes(ds) ? h('em', '💊') : null, c.memo[ds] ? h('i.dch-mm', '✎') : null, dd.has(ds) ? h('i.dch-dm') : null));
     }
     return h('div.dch-cal',
       h('div.dch-mon', api.iconBtn('left', '지난달', () => mv(-1)), away ? h('button.dch-ym', { type: 'button', onclick: () => mv(0) }, h('b', y + '년 ' + (m + 1) + '월'), h('small', '이번 달로')) : h('b', y + '년 ' + (m + 1) + '월'), api.iconBtn('right', '다음 달', () => mv(1))),
       h('div.dch-grid' + (c.omega ? '.om' : ''), cells),
-      h('div.dch-leg' + (c.omega ? '.om' : ''), (c.omega ? [['p', '히트'], ['m', '히트 전조']] : [['p', '생리'], ['f', '가임기'], ['o', '배란일'], ['m', 'PMS']]).concat([['x', '예측'], ...(c.me ? [] : [['d', '일기']]), ['h', '관계']]).map(x => h('span.l-' + x[0], x[1]))));
+      h('div.dch-leg' + (c.omega ? '.om' : ''), (c.omega ? [['p', '히트'], ['m', '히트 전조']] : [['p', '생리'], ['f', '가임기'], ['o', '배란일'], ['m', 'PMS']]).concat([['x', '예측'], ...(c.me ? [] : [['d', '일기']]), ['h', '관계'], ['n', '특이사항']]).map(x => h('span.l-' + x[0], x[1]))));
   };
   const dayView = chat => {
     const c = cyc(chat, true), l = L(c), t = today(chat), n = calDay, ds = str(n), R = recOf(c, n), out = [];
     out.push(h('div.dch-dayh', api.iconBtn('left', '달력으로', () => { calDay = null; M?.paint(); }), h('b', dayLbl(n, t))));
     out.push(h('p.dch-sline', dayStatus(c, n, t)));
     if (n > t) {
-      const isS = c.starts.includes(ds), eK = Object.keys(c.ends).find(k => c.ends[k] === ds), sp = c.supp.includes(ds), sx = c.sex[ds], hx = sx && (sx.p || sx.r);
-      if (!isS && !eK && !sp && !hx) out.push(tip('아직 안 온 날이라 기록은 못 해요.'));
+      const isS = c.starts.includes(ds), eK = Object.keys(c.ends).find(k => c.ends[k] === ds), sp = c.supp.includes(ds), sx = c.sex[ds], hx = sx && (sx.p || sx.r), mm = c.memo[ds];
+      if (!isS && !eK && !sp && !hx && !mm) out.push(tip('아직 안 온 날이라 기록은 못 해요.'));
       else out.push(tip((c.me ? '오늘보다' : '이야기 날짜보다') + ' 뒤라 새로 적지는 못하고, 이미 적힌 기록만 지울 수 있어요.'), h('div.dch-bigs',
         isS ? h('button.dch-big.on', { type: 'button', onclick: () => cycStart(chat, ds) }, '✓ ' + l.btn + ' 시작 기록 지우기') : null,
         eK ? h('button.dch-big.end.on', { type: 'button', onclick: once(() => { rec(c, chat, 'e|' + eK, ''); changed('c'); }) }, '✓ ' + l.btn + ' 끝 기록 지우기') : null,
         sp ? h('button.dch-big.supp.on', { type: 'button', onclick: () => cycSupp(chat, ds) }, '✓ 억제제 기록 지우기') : null,
-        hx ? h('button.dch-big.on', { type: 'button', onclick: once(() => { rec(c, chat, 'x|' + ds, null); changed('c'); }) }, '✓ 관계 기록 지우기') : null));
+        hx ? h('button.dch-big.on', { type: 'button', onclick: once(() => { rec(c, chat, 'x|' + ds, null); changed('c'); }) }, '✓ 관계 기록 지우기') : null,
+        mm ? h('button.dch-big.on', { type: 'button', onclick: once(() => { rec(c, chat, 'm|' + ds, ''); changed('c'); }) }, '✓ 특이사항 지우기') : null), mm ? tip('📝 ' + mm) : null);
     } else {
       const isS = c.starts.includes(ds), inP = R !== null && n > R && n < R + durOf(c, R), canE = R !== null && n > R && n - R + 1 <= 14 && n - R + 1 < c.len;
       const acts = [];
@@ -429,6 +444,12 @@ export function activate(api) {
       out.push(h('div.dch-sub', '💗 관계'),
         row('피임함', '', step(sx.p || 0, '번', d => cycSex(chat, ds, 'p', d))),
         row('피임 안 함', '', step(sx.r || 0, '번', d => cycSex(chat, ds, 'r', d))));
+      // 적는 대로 저장한다 (창은 다시 그리지 않는다). 되돌리기 기록은 이 칸을 연 뒤 처음 한 번만
+      let first = true;
+      const ta = h('textarea.dch-ta', { rows: '3', maxlength: String(MEMO), 'aria-label': '특이사항', placeholder: '예: 생리통이 심함, 많이 먹음',
+        oninput: ev => { const v = ev.target.value.slice(0, MEMO); if (first) { rec(c, chat, 'm|' + ds, v); first = false; } else setK(c, 'm|' + ds, v); save(); paintKind('c'); } });
+      ta.value = c.memo[ds] || '';
+      out.push(h('div.dch-sub', '📝 특이사항'), ta, tip(!c.share ? '캐릭터가 알기가 꺼져 있어서 대화에는 안 들어가요. 설정에서 켤 수 있어요.' : n > t - 3 ? '아는 캐릭터가 알고 반응해요. 적은 날부터 사흘 동안 대화에 들어가요.' : '사흘이 지난 날이라 대화에는 안 들어가요.'));
     }
     if (c.me) return out;
     const ents = c.diary.filter(e => e.d === ds);
@@ -527,7 +548,7 @@ export function activate(api) {
         row(l.btn + ' 기간', '기본값 · 날짜에서 끝난 날을 고르면 그 기록만 바뀌어요', step(c.dur, '일', d => { c.dur = Math.max(1, Math.min(14, c.dur + d)); set(() => { })(); })),
         c.me ? null : row('🌸 오메가 모드', '생리 대신 히트 · 억제제', sw(c.omega, set(() => { c.omega = !c.omega; }), '오메가 모드'))),
       h('div.dch-card',
-        row('👀 캐릭터가 알기', c.me ? '켜면 실제 주기 상태와 관계 기록이 대화와 함께 AI로 전송돼요' : '고른 캐릭터가 지금 상태를 알고 대화에 반영해요', sw(c.share, set(() => { c.share = !c.share; }), '캐릭터가 알기')),
+        row('👀 캐릭터가 알기', c.me ? '켜면 실제 주기 상태 · 관계 · 특이사항이 대화와 함께 AI로 전송돼요' : '고른 캐릭터가 지금 상태를 알고 대화에 반영해요', sw(c.share, set(() => { c.share = !c.share; }), '캐릭터가 알기')),
         c.share ? [
           h('div.dch-sub', '아는 캐릭터'),
           ids.length ? h('div.dch-chips', chip('모두', all, set(() => { if (all) { c.who = 'pick'; c.pick = []; } else c.who = 'all'; })),
@@ -630,13 +651,14 @@ export function activate(api) {
     if (diaryBusy) return;
     const c = cyc(chat, true), u = userName(chat), t = today(chat), k = diaryKind(c, cycNow(c, t), u), name = nameOf(who);
     const wd = 'Sunday Monday Tuesday Wednesday Thursday Friday Saturday'.split(' ')[new Date(t * 864e5).getUTCDay()];
-    const sl = sexLines(c, t - 42, t, 10);
+    const sl = sexLines(c, t - 42, t, 10), ml = memoLines(c, t);
     const prev = c.diary.filter(x => x.who === who).slice(0, 2).map(x => '- ' + x.d + ' (' + x.k.replace(/^\S+\s/, '') + '): ' + clip(x.text, 200)).join('\n');
     const sys = 'You write ONE entry of ' + name + "'s private observation diary about " + u + ', kept in the diary page of ' + u + "'s cycle-tracker app (" + name + ' can see ' + u + "'s cycle there). This is not a roleplay reply.\n\nDIARY RULES:\n" +
       DIARY_RULES.replace(/\{\{char\}\}/g, name).replace(/\{\{user\}\}/g, u) + '\n- Write in ' + (LANG[api.data.settings?.lang] || 'Korean') + '.\nOutput only the diary text.';
     const sh = sheet(who), rc = recent(chat, 16, 6000);
     const usr = (sh ? '## ' + name + '\n' + sh + '\n\n' : '') + (rc ? '## RECENT STORY (oldest first)\n' + rc + '\n\n' : '') +
       '## TODAY (' + str(t) + ', ' + wd + ')\n' + k[2] + '\n' +
+      (ml.length ? '\n## ' + u + "'S OWN NOTES ON THEIR CONDITION\n- " + ml.join('\n- ') + '\n' : '') +
       (sl.length ? '\n## SEX LOG IN THE APP (last 6 weeks; who it was with is not recorded, the story tells)\n- ' + sl.join('\n- ') + '\n' : '') +
       (prev ? '\n## THEIR RECENT ENTRIES (newest first; continue from them, never repeat)\n' + prev + '\n' : '') + '\n[BEGIN DIARY]';
     const m = stamp(chat);   // 기다리는 동안 방을 옮겨도 쓰기 시작한 자리로 적는다
@@ -911,6 +933,8 @@ export function activate(api) {
 .dch-hero.mini { padding: 8px 12px; } .dch-hero.mini > div { flex-direction: row; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; } .dch-hero.mini b { font-size: 20px; }
 .dch-dates { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; } .dch-df { flex: 1 1 130px; min-width: 0; display: flex; flex-direction: column; gap: 4px; } .dch-df small { color: var(--dim); font-size: 12px; }
 .dch-df input { width: 100%; box-sizing: border-box; min-height: 44px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; font-size: 16px; }
+.dch-ta { width: 100%; box-sizing: border-box; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; font-size: 16px; line-height: 1.5; resize: vertical; }
+.dch-d .dch-mm { position: absolute; top: 2px; left: 5px; font-size: 10px; font-style: normal; } .dch-leg .l-n::before { content: '✎'; background: none; width: auto; height: auto; }
 .dch-big1 { font-size: 20px; } .dch-hr { display: flex; align-items: center; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .dch-cal { display: flex; flex-direction: column; gap: 8px; } .dch-mon { min-height: 40px; }
 .dch-ym { display: inline-flex; gap: 8px; min-height: 40px; padding: 0 8px; border: 0; background: none; color: var(--text); font: inherit; cursor: pointer; align-items: center; } .dch-ym small { color: var(--accent); font-size: 12px; font-weight: 600; }
