@@ -3,7 +3,7 @@
 // 기록은 대화방마다 확장 저장소에 남는다 (앱 데이터 · 드림 월드는 건드리지 않는다). 날짜는 그 방의 이야기 시계, 없으면 오늘.
 // 주기는 방마다 스토리 · 실제 모드를 고른다. 실제 기록은 한 벌을 모든 방이 같이 보고 날짜는 늘 현실 날짜다.
 export const manifest = {
-  id: 'dream-cycle-hypno', name: '주기 · 최면', version: '1.5.0', author: 'Z',
+  id: 'dream-cycle-hypno', name: '주기 · 최면', version: '1.5.1', author: 'Z',
   description: '대화방 서랍에 주기(생리 · 배란 · 오메가 히트) 칸과 최면 칸을 더한다. 방마다 따로 켜고, 켜 두면 캐릭터가 알고 반응한다.',
 };
 
@@ -813,7 +813,7 @@ export function activate(api) {
     if (!lines.length) return '';
     return '[hypnosis app]\n' + lines.join('\n') + '\n' + (base ? HYP_RULES.replace(/\{\{user\}\}/g, u) : 'Show it through behavior, in their own personality and way of speaking; never explain it.') +
       (sg ? '\n- Suggestions: they carry them out as their own idea and do not know they were planted; a slipping one works only now and then, and they notice something is odd.' : '') +
-      (aw ? '\n- After waking, how they deal with it comes from who they are and what they are to ' + u + ': pride, denial, anger, fear, curiosity, longing, jokes, silence, or something only they would do. Let it develop from scene to scene; never repeat the same beat, and do not bring it up in every reply.' : '') +
+      (aw ? '\n- After waking, how they deal with it comes from who they are and what they are to ' + u + ': pride, denial, anger, fear, curiosity, longing, jokes, silence, a classic trope that suits them, or something only they would do. Let it develop from scene to scene; never repeat the same beat, and do not bring it up in every reply.' : '') +
       (all.length > 1 || all.some(manOf) ? '\n- Only the ones named above are affected. Everyone else is fully themselves and knows only what they could see or hear in the scene: not the app, the trance, planted words, or what someone secretly remembers.' : '') +
       (y.alone && list.length ? '\n- A trance only holds while the hypnotized one is with the person who cast it: apart or alone, they are fully themselves; the moment the caster is back, or comes up in talk or thought, it snaps right back.' : '');
   };
@@ -834,8 +834,8 @@ export function activate(api) {
     y.aft[id] = { m: '', how: old };
     const sys = 'This is not a roleplay reply. ' + name + (manOf(id) ? ' (one of the characters in the card "' + nameOf(card) + '")' : '') + ' has just come out of hypnosis by ' + u + ' in an ongoing fictional story. Decide what stays with them, from their personality, willpower, relationship with ' + u + ' and what happened.\nAnswer in exactly two lines:\nline 1: ' +
       (k === 'ai' ? 'ALL (remembers everything), PART (fragments), NONE (nothing) or FAKE (remembers but pretends not to). Choose what truly fits this character; no option is the default.' : k.toUpperCase()) +
-      '\nline 2: how it shows from now on: concrete behavior only this character would have, one or two sentences, under 120 characters, in ' + (LANG[api.data.settings?.lang] || 'Korean') + '\n' + (k === 'ai' ? '' : 'What they remember is fixed: ' + MEM[k][1] + '\n') +
-      'Avoid the stock reaction (blushing, dizziness, "what did you do to me"). Angles to consider only if they fit: ' + ang + '.\nNo other text.';
+      '\nline 2: how it shows from now on: concrete behavior that is true to this character, one or two sentences, under 120 characters, in ' + (LANG[api.data.settings?.lang] || 'Korean') + '\n' + (k === 'ai' ? '' : 'What they remember is fixed: ' + MEM[k][1] + '\n') +
+      'Familiar tropes (blushing, dizziness, "what did you do to me") are welcome when they suit this character; give them this character\'s own twist, and do not pick them just because they are the usual answer. Angles to consider only if they fit: ' + ang + '.\nNo other text.';
     const usr = (sh ? '## ' + name + '\n' + sh + '\n\n' : '') + (r ? '## RESISTANCE\n' + r.r + (r.why ? ' (' + r.why + ')' : '') + '\n\n' : '') + (sg.length ? '## SUGGESTIONS THAT WERE PLANTED\n- ' + sg.join('\n- ') + '\n\n' : '') +
       (rc ? '## RECENT STORY (oldest first)\n' + rc + '\n\n' : '') + (old ? '## LAST TIME (make it different)\n' + old + '\n\n' : '') + '[ANSWER]';
     aftBusy.add(key);
