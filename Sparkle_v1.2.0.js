@@ -219,7 +219,7 @@ export function activate(api) {
   // 뻔하지 않게 — 대화 버릇을 막고, 가끔 이번 답의 방향을 · 게시판은 매번 다른 글감을 코드가 뽑아 준다
   const TURN = ['send just one very short message', 'bring in something from your own day that the topic reminds you of', 'disagree, or tease them about what they said', 'ask nothing at all', 'go back to something said earlier in the chat', 'answer only part of it and dodge the rest', 'let your current mood (tired, hyped, annoyed, bored, tipsy…) show', 'confess something small and slightly embarrassing', 'state a strong, oddly specific opinion', 'steer the talk toward something you care about more', 'correct yourself or add an afterthought in a second message', 'be drier and more low-key than usual'];
   // 호감 점수 기준 — 오래 떠들었다고 오르지 않고, 방금 한 말이 그 사람에게 어땠는지로만
-  const AFFR = (lo = -10) => `how your feelings moved because of what the user actually said and did in their latest messages — never just because the talk went on. Judge by YOUR taste (what draws you, what puts you off), personality, mood and history with them; the same line can win one person and lose another. 0: small talk, nothing that matters to you. +1: pleasant. +2..+3: they got you — remembered something, asked the right thing, made you laugh, showed a side you like. +4..+5: a moment you will not forget. -1..-3: dull, one-word, ignoring what you said, needy, pushy, a turn-off. -4..${lo}: insulting, lying, crossing a line. Score only this moment; Sparkle handles the pace.`;
+  const AFFR = (lo = -10) => `how your feelings moved because of what the user actually said and did in their latest messages — never just because the talk went on. Judge by YOUR taste (what draws you, what puts you off), personality, mood and history with them; the same line can win one person and lose another. 0: small talk, nothing that matters to you. +1: pleasant. +2..+3: they got you — remembered something, asked the right thing, made you laugh, showed a side you like. +4..+5: a moment you will not forget. -1..-3: dull, one-word, ignoring what you said, needy, pushy, a turn-off. -4..${lo}: insulting, lying, crossing a line. Score only this moment; Sparkle handles the pace. "affWhy": when "aff" is not 0, the reason in one short Korean phrase, max 25 characters, about what the user did (e.g. "발표 준비한 걸 기억해 줌", "내 말을 못 들은 척함"); "" when 0.`;
   const FRESH = () => `- Context first: answer what the user really said and keep to what is going on between you; never be random for its own sake. Avoid chatbot habits: do not echo or sum up what the user just said, do not end every turn with a question, do not open or close like your last messages, and do not lean on the same emoji, pet phrase, compliment or topic. No stock romance lines. You have your own day, opinions and moods, and say things only you would say.${Math.random() < 0.5 ? ` A nudge for this turn — use it only if it follows naturally from the chat, otherwise ignore it: ${rnd(TURN)}.` : ''}`;
   const SPARKS = ['a very specific and weird dealbreaker', 'someone who matched with an ex, a boss or a sibling\'s friend', 'bragging that falls apart in the same post', 'a tiny misunderstanding blown out of proportion', 'asking strangers to judge a message before sending it', 'a date going on right now, typed from the bathroom', 'a petty revenge plan', 'an oddly wholesome moment in a filthy thread', 'a profile photo that turned out to be misleading', 'a bet or dare with a silly penalty', 'culture shock between two worlds on a date', 'a rule someone made for themselves and already broke', 'looking for one person seen on the app, with bad clues', 'a turn-on nobody else understands', 'complaining about how others flirt, then doing the same', 'a sparkle-money problem', 'someone bored at work offering something ridiculous', 'a confession the poster regrets immediately', 'rating the worst opening lines received this week', 'an argument over who pays, texts first or stays over', 'a poster who clearly wants to be asked about something', 'a neighbour, roommate or coworker situation', 'an offer with absurdly detailed conditions', 'a late reply after days, and what it means', 'someone sober at a party of drunks (or the reverse)', 'a skill used as bait: cooking, massage, magic, driving…', 'an unpopular opinion about kissing, dating or sleeping over', 'a follow-up to an earlier post on this board', 'a one-line post that makes no sense until the comments', 'two people unknowingly posting about each other', 'someone quitting the app for the third time', 'a gift that sent the wrong message', 'a pet, familiar or summoned creature ruining the mood', 'weather, season or holiday loneliness, without self-pity', 'a scam or fake profile spotted, maybe wrongly', 'a very practical question about something indecent'];
   const pickN = (L, n) => { const a = [...L]; return Array.from({ length: n }, () => a.splice(Math.floor(Math.random() * a.length), 1)[0]); };
@@ -770,7 +770,7 @@ ${fin0 ? '' : FRESH() + '\n'}- "aff" (-10..+5): ${AFFR()} Gifts are already coun
 - Meeting in person: Sparkle can open a private date space for two matched members (${dTot(p)} sparkles in total, usually split). Only when you really want to meet (high affection, or you are after a hookup), you may ask: "dateAsk": true, with "datePay": what you will pay (${half(dTot(p))}, or ${dTot(p)} if you want to treat them).
 ${hideLine(p, rv)}${hp ? `- A post is HOT on the Sparkle board right now: "${hp.title}" — ${clip(hp.text, 200)}. If it fits, you may share it with the user ("share": true) and talk about it; not every time.\n` : ''}- "report": true only for a serious line crossed (harassment, threats, explicit photos you clearly did not want, hateful talk) — you report them to Sparkle and leave the chat. Rare.
 - ${SAFE}
-${aw ? `- ${AWARE()}\n` : ''}${needFix(p).length ? `- Also fill these missing profile fields once: ${needFix(p).map(k => FIX[k]).join('; ')}.\n` : ''}${p.aff >= ((p.real || p.wish) === 'none' ? 75 : 60) || p.aff <= 30 ? `- Your real goal now: ${REAL[p.real || p.wish]?.[1]}${p.realX ? ` · other purpose: ${p.realX}` : ''}. Only if chatting with the user has truly changed it, put the new one in "real" (${keys(REAL)}) and/or "realX" (short Korean line, "" if gone).\n` : ''}${p.ring === 'wait' ? '- The user just gave you a ring 💍, a serious gesture. Accept or turn it down by your personality and how close you really are (serious types refuse if it is too soon; light, playful types may just take it): "ring": "yes" or "no".\n' : ''}Reply ONLY JSON: {"msgs":[{"text":"","ko":"","image":"","imageKo":"","self":false}],${needFix(p).map(k => k === 'realX' ? '"realX":"","sparkNeed":false,' : k === 'tlUp' ? '"trueLook":"","awe":false,' : k === 'hideUp' ? '"trueRace":"","trueLook":"","awe":false,"leak":"","leakKo":"","hideWhy":"","secret":"",' : `"${k}":"",`).join('')}${p.ring === 'wait' ? '"ring":"",' : ''}${mode === 'judge' ? '"unblock":false,' : ''}${p.aff >= 60 || p.aff <= 30 ? '"real":"",' : ''}${hp ? '"share":false,' : ''}${p.trueLook && !p.known && !p.shown && !fin0 ? '"caught":false,' : ''}${rv ? '"trueForm":false,' : ''}${aw ? '"aware":"",' : ''}"aff":0,"ignore":false,"report":false,"adult":"","mission":null,"missionCheck":"","myMission":"","counter":0,"gift":"","date":"","datePay":0,"dateAsk":false}
+${aw ? `- ${AWARE()}\n` : ''}${needFix(p).length ? `- Also fill these missing profile fields once: ${needFix(p).map(k => FIX[k]).join('; ')}.\n` : ''}${p.aff >= ((p.real || p.wish) === 'none' ? 75 : 60) || p.aff <= 30 ? `- Your real goal now: ${REAL[p.real || p.wish]?.[1]}${p.realX ? ` · other purpose: ${p.realX}` : ''}. Only if chatting with the user has truly changed it, put the new one in "real" (${keys(REAL)}) and/or "realX" (short Korean line, "" if gone).\n` : ''}${p.ring === 'wait' ? '- The user just gave you a ring 💍, a serious gesture. Accept or turn it down by your personality and how close you really are (serious types refuse if it is too soon; light, playful types may just take it): "ring": "yes" or "no".\n' : ''}Reply ONLY JSON: {"msgs":[{"text":"","ko":"","image":"","imageKo":"","self":false}],${needFix(p).map(k => k === 'realX' ? '"realX":"","sparkNeed":false,' : k === 'tlUp' ? '"trueLook":"","awe":false,' : k === 'hideUp' ? '"trueRace":"","trueLook":"","awe":false,"leak":"","leakKo":"","hideWhy":"","secret":"",' : `"${k}":"",`).join('')}${p.ring === 'wait' ? '"ring":"",' : ''}${mode === 'judge' ? '"unblock":false,' : ''}${p.aff >= 60 || p.aff <= 30 ? '"real":"",' : ''}${hp ? '"share":false,' : ''}${p.trueLook && !p.known && !p.shown && !fin0 ? '"caught":false,' : ''}${rv ? '"trueForm":false,' : ''}${aw ? '"aware":"",' : ''}"aff":0,"affWhy":"","ignore":false,"report":false,"adult":"","mission":null,"missionCheck":"","myMission":"","counter":0,"gift":"","date":"","datePay":0,"dateAsk":false}
 
 ## Chat so far (oldest first)
 ${last.map(m => `${m.from === 'me' ? 'USER' : 'YOU'}: ${m.gift ? `[sent a gift: ${GIFTS[m.gift]?.[3]}] ` : ''}${m.post ? `[shared a Sparkle board post: "${m.post.t}" — ${clip(m.post.x, 200)}] ` : ''}${m.text || ''}${m.pic ? ` [photo: ${clip(m.pic.desc, 100)}]` : ''}${m.mis ? ` [${m.mis}]` : ''}${m.from === 'sys' && m.skip ? `[${m.skip}]` : ''}`).join('\n') || '(nothing yet)'}
@@ -792,7 +792,9 @@ ${last.map(m => `${m.from === 'me' ? 'USER' : 'YOU'}: ${m.gift ? `[sent a gift: 
   const awareOn = (p, c, mode) => !!(itemLine(p, c || {}) || peekLine(p, c) || IMODE[mode] || DMODE[mode]);
   const AWARE = (n = '') => `"aware": only if right now ${n || 'you'} truly ${n ? 'notices or suspects' : 'notice or suspect'} that something was done to ${n ? 'them' : 'you'} (a potion, a spell, someone peeking into ${n ? 'their' : 'your'} mind, a strange power) — by ${n ? 'their' : 'your'} own nature and senses, never just because it is written here — one short English line on what ${n ? 'they' : 'you'} noticed and how ${n ? 'they take' : 'you take'} it; otherwise "". If ${n ? 'they do' : 'you do'}, let it show ${n ? 'in the scene' : 'in your messages'} in character (probe, tease, hint, confront or play it cool), not only in this field.`;
   const noticed = (p, c, t) => { t = clip(String(t || '').trim(), 300); if (!c || !t || t === '-') return false; memPut(c, `${today()} ${p.name} noticed something was done to them: ${t}`, p.name); return true; };
-  const itemTick = (p, c) => { const now = Date.now(); if (c) delete c.thaw; delete p.hypEnd; if (p.potion && p.potion <= now) { delete p.potion; delete p.potEnd; } if (p.hyp && --p.hyp.n <= 0) { p.hypEnd = p.hyp.t; delete p.hyp; } if (p.soulK > 0) p.soulK--; };
+  // 다시 받기 때 최면 횟수 · 약효 끝 알림을 되돌리려고 직전 상태를 적어 둔다 (md: 그 답을 부른 아이템)
+  const itemUndo = (p, c) => { const k = p.itk; delete p.itk; if (!k) return ''; if (k.hyp) { p.hyp = k.hyp; delete p.hypEnd; } else if (k.hypEnd && !p.hyp) p.hypEnd = k.hypEnd; if (k.potion && !p.potion) { p.potion = k.potion; p.potEnd = k.potEnd; } if (k.soulK) p.soulK = k.soulK; if (k.thaw && c) c.thaw = k.thaw; return k.md || ''; };
+  const itemTick = (p, c, md) => { p.itk = JSON.parse(JSON.stringify({ hyp: p.hyp, hypEnd: p.hypEnd, potion: p.potion, potEnd: p.potEnd, soulK: p.soulK, thaw: c?.thaw, md: DMODE[md] || IMODE[md] ? md : '' })); const now = Date.now(); if (c) delete c.thaw; delete p.hypEnd; if (p.potion && p.potion <= now) { delete p.potion; delete p.potEnd; } if (p.hyp && --p.hyp.n <= 0) { p.hypEnd = p.hyp.t; delete p.hyp; } if (p.soulK > 0) p.soulK--; };
   const IMODE = {
     potion: 'Something just came over you: you are suddenly head over heels for the user (a love potion, though you have no idea). Text them now, in that mood.',
     jeal: "Right now you catch the scent of someone else on the user, another person's perfume clinging to them, unmistakable even through Sparkle. React in character right now: jealous, sulky, cold, teasing, pretending not to care… whatever fits you and how much you like them.",
@@ -823,6 +825,7 @@ ${last.map(m => `${m.from === 'me' ? 'USER' : 'YOU'}: ${m.gift ? `[sent a gift: 
   // 호감도 변화 기록 (속마음 구슬에서 본다)
   const affLog = (c, d, why = '') => { d = Math.round(d); if (!d || !c) return; (c.aff ||= []).push({ ts: Date.now(), d, why }); if (c.aff.length > 60) c.aff.splice(0, c.aff.length - 60); };
   // 다시 안 나올 사람 (관심 없음 · 신고 = 다시 안 만든다 · 그냥 넘긴 사람 = 아주 가끔 다시)
+  const whyOf = (k, out) => { const t = clip(String(out?.affWhy || '').trim(), 40); return t ? `${k} · ${t}` : k; };   // AI가 적은 이유 한 줄 (속마음 구슬에서 본다)
   const goneAdd = (p, t) => { if (!p?.name || p.cid) return; D.gone = [...(D.gone || []).filter(g => g.n !== p.name), { n: p.name, s: p.src || '', t }].slice(-300); };
   const goneLine = () => (D.gone || []).filter(g => g.t !== 'skip' || Math.random() > 0.08).map(g => g.n + (g.s ? ` (${g.s})` : '')).slice(-120).join(', ');
   // 차단 — 상대는 호감 0이면 나를 막고 나간다 · 막힌 쪽은 5 스파클로 최후의 메시지 한 번, 받은 쪽이 거부하면 끝 (p.end)
@@ -867,8 +870,8 @@ ${last.map(m => `${m.from === 'me' ? 'USER' : 'YOU'}: ${m.gift ? `[sent a gift: 
   const applyReply = (p, c, out, mode) => {
     if (!['plea', 'judge'].includes(mode) && p.blk) return;   // 답을 쓰는 사이 차단했으면 버린다
     const now = Date.now(), news = [], fin = mode === 'plea' || mode === 'judge', saw = !fin && noticed(p, c, out.aware);   // 최후의 메시지 때는 호감 · 미션 · 선물 · 데이트를 안 건드린다
-    if (saw && p.soulK) p.soulK = 0; itemTick(p, c);   // 아이템 알림은 한 번 · 영혼 계약은 눈치채면 끝
-    if (!fin) { const a0 = p.aff; p.aff = Math.max(0, Math.min(100, p.aff + affStep(p.aff, out.aff))); affLog(c, p.aff - a0); delete c.peeked; }
+    if (saw && p.soulK) p.soulK = 0; itemTick(p, c, mode);   // 아이템 알림은 한 번 · 영혼 계약은 눈치채면 끝
+    if (!fin) { const a0 = p.aff; p.aff = Math.max(0, Math.min(100, p.aff + affStep(p.aff, out.aff))); affLog(c, p.aff - a0, whyOf('대화', out)); delete c.peeked; }
     const rg = String(out.ring || '').toLowerCase();   // 반지 — 받으면 값만큼 호감(높을수록 덜), 거절해도 스파클은 안 돌아온다
     if (p.ring === 'wait' && (rg === 'yes' || rg === 'no')) { if (rg === 'no') { ringSet(p, c, ''); sys(c, `${p.name}님이 반지를 거절했어요`, `${p.name} turned down the user's ring`); } else { ringSet(p, c, 'yes'); const a1 = p.aff; p.aff = Math.min(100, p.aff + giftUp(p.aff, RING[Math.max(0, (p.ringN || 1) - 1)])); affLog(c, p.aff - a1, '💍 반지'); sys(c, `${p.name}님이 반지를 받았어요 💍`, `${p.name} accepted the user's ring — they exchanged rings`); } }
     const ms = (Array.isArray(out.msgs) ? out.msgs : []).filter(x => x?.text || x?.image).slice(0, 4);
@@ -962,7 +965,7 @@ ${last.map(m => `${m.from === 'me' ? 'USER' : 'YOU'}: ${m.gift ? `[sent a gift: 
   const giveMission = (id, text, reward) => { const c = D.chats[id]; (c.mis ||= {}).me = { text: clip(text, 200), reward, st: 'ask' }; c.msgs.push({ id: 'm' + uid(), from: 'me', text: '', mis: `the user gives you a mission: "${text}" for ${reward} sparkles`, sysText: `미션: ${clip(text, 60)} · ${reward} 스파클`, ts: Date.now() }); save(); paint(); reply(id); };
   const counterOk = async id => { const c = D.chats[id], me = c.mis.me; if (!(await pay(me.counter - me.reward, '미션 값 올려 주기'))) return; me.reward = me.counter; me.st = 'accepted'; sys(c, `${me.reward} 스파클로 미션이 정해졌어요`); save(); paint(); };
   const counterNo = id => { const c = D.chats[id], me = c.mis.me; me.st = 'declined'; earn(me.reward, '미션 취소 돌려받음'); sys(c, '미션을 취소했어요'); save(); paint(); };
-  const peek = async p => { if (p.peek) return; if (!(await useIt('eye', p))) return; p.peek = true; save(); paint(); if (!p.det) await detail(p); paint(); };
+  const peek = async p => { if (p.peek) return; if (!(await useIt('eye', p))) return; p.peek = true; save(); paint(); if (!p.det) await detail(p); if (!p.det && !p.detBusy) { p.peek = false; giveBack('eye', '숨은 정보를 못 열었어요'); } paint(); };
 
   // ───────── 게시판 · 블라인드 쪽지 ─────────
   // 게시판 탭은 글 종류 (예전 글은 종류가 없어서 전체에서만 보인다)
@@ -1205,7 +1208,7 @@ Story time left in the space: ${hm(left)} of ${hm(x.mins)}. Each reply covers so
 - "ill": a picture for this reply — "at": index of the story item it comes right after; "who": ${dc.illWho && dc.illWho !== 'ai' && ILLW[dc.illWho] ? `"${dc.illWho}"` : `"bg" (the place only, no people), "them" (only ${p.name}) or "both" (the two of them) — whatever fits the moment`}; "scene": English image tags for the moment (pose, action, expression, clothes, mood; no names); "place": English tags for the background only.${dc.illAuto === 'scene' ? ' "draw": true only when the scene clearly changes or a striking moment happens — not every reply.' : ''}
 - ${SAFE}${awareOn(p, c, mode) ? `\n- ${AWARE(p.name)}` : ''}
 ${extra}
-Reply ONLY JSON: {"story":[{"n":"narration"},{"say":"spoken line","ko":""}],"mins":10,"aff":0,${awareOn(p, c, mode) ? '"aware":"",' : ''}"space":"","spaceEn":"","extend":"","leave":false,"ill":{"at":0,"who":"them","scene":"","place":"","draw":false}}
+Reply ONLY JSON: {"story":[{"n":"narration"},{"say":"spoken line","ko":""}],"mins":10,"aff":0,"affWhy":"",${awareOn(p, c, mode) ? '"aware":"",' : ''}"space":"","spaceEn":"","extend":"","leave":false,"ill":{"at":0,"who":"them","scene":"","place":"","draw":false}}
 
 ## The date so far (oldest first)
 ${dateRecent(x).map(e => `${e.from === 'me' ? 'USER' : e.from === 'sys' ? 'NOTE' : p.name.toUpperCase()}: ${(e.segs || []).map(s => s.n ? s.n : `"${s.say}"`).join(' ')}`).join('\n') || '(just starting)'}`;
@@ -1220,18 +1223,18 @@ ${dateRecent(x).map(e => `${e.from === 'me' ? 'USER' : e.from === 'sys' ? 'NOTE'
     const p = D.ppl[id], x = dateCur(id); if (!p || !x || dateBusy.has(id)) return; dateBusy.add(id); paint(); const wid = DID;
     try {
       const out = json(await T('데이트', () => ask(dateSys(p, x, mode), dateMsg(mode, p), 2500)));
-      inWorld(wid, () => applyDate(p, x, out)); return true;
+      inWorld(wid, () => applyDate(p, x, out, mode)); return true;
     } catch (err) { api.toast(`데이트 이야기를 못 받았어요: ${err?.message || err}`, 'err'); }
     finally { dateBusy.delete(id); paint(); }
   };
   // 데이트 한 번에 오르는 호감은 DATE_UP 까지 (x.up 에 쌓는다)
-  const dateAff = (p, x, v) => { let d = affStep(p.aff, v, -15, 5); if (d > 0) d = Math.min(d, Math.max(0, DATE_UP - (x.up || 0))); const a0 = p.aff; p.aff = Math.max(0, Math.min(100, p.aff + d)); const got = p.aff - a0; if (got > 0) x.up = (x.up || 0) + got; affLog(D.chats[p.id], got, '데이트'); };
-  const applyDate = (p, x, out) => {
+  const dateAff = (p, x, v, out) => { let d = affStep(p.aff, v, -15, 5); if (d > 0) d = Math.min(d, Math.max(0, DATE_UP - (x.up || 0))); const a0 = p.aff; p.aff = Math.max(0, Math.min(100, p.aff + d)); const got = p.aff - a0; if (got > 0) x.up = (x.up || 0) + got; affLog(D.chats[p.id], got, whyOf('데이트', out)); };
+  const applyDate = (p, x, out, mode) => {
     const segs = (Array.isArray(out.story) ? out.story : []).map(s => s?.say ? { say: clip(koText(p.cc, s.say, s.ko), 800), ko: p.cc === 'kr' ? '' : clip(s.ko, 800) } : s?.n ? { n: clip(s.n, 2500) } : null).filter(Boolean).slice(0, 14);
     const used = Math.max(1, Math.min(90, Math.round(+out.mins || 10)));   // 다시 받기 때 되돌리려고 항목에 적어 둔다
     const ent = segs.length ? { id: 't' + uid(), from: 'them', segs, ts: Date.now(), u: used, ill: illOf(out.ill, segs.length) } : null; if (ent) x.log.push(ent);
     if (noticed(p, D.chats[p.id], out.aware)) { p.soulK = 0; x.log.push({ id: 'z' + uid(), from: 'sys', segs: [{ n: `👀 ${p.name}님이 뭔가 눈치챈 것 같아요` }], ts: Date.now() + 1 }); }
-    dateAff(p, x, out.aff); if (D.chats[p.id]) delete D.chats[p.id].peeked; itemTick(p, D.chats[p.id]);
+    dateAff(p, x, out.aff, out); if (D.chats[p.id]) delete D.chats[p.id].peeked; itemTick(p, D.chats[p.id], mode);
     const left0 = dateLeft(x); x.used += used;
     if (left0 <= 0 && x.bonus > 0) { x.bonus--; if (segs.length) x.log.at(-1).b = 1; }   // 시간이 다 된 뒤에는 산 턴을 쓴다
     const sp = String(out.space || '').trim();
@@ -1703,7 +1706,7 @@ ${dateRecent(x).map(e => `${e.from === 'me' ? 'USER' : e.from === 'sys' ? 'NOTE'
     menuGrid(m.from === 'me' ? '내 메시지' : `${p.name}님 메시지`, [
       m.text ? ['pencil-simple', '고치기', () => editText('메시지 고치기', m.ko ? [['원문', m.text], ['번역', m.ko]] : [['', m.text]], ([t, k]) => { if (t) m.text = clip(t, 1500); if (m.ko) m.ko = clip(k, 1500); })] : null,
       ['trash', '지우기', () => { c.msgs = c.msgs.filter(x => x !== m); if (m.pic?.id && !m.pic.mine) imgDel(picIds(m)); save(); paint(); }],
-      re ? ['arrow-clockwise', '다시 받기', () => { c.msgs = c.msgs.filter(x => !B.includes(x)); undoAff(p, c, B[0].ts); imgDel(B.flatMap(picIds)); save(); paint(); reply(id); }] : null]);
+      re ? ['arrow-clockwise', '다시 받기', () => { c.msgs = c.msgs.filter(x => !B.includes(x)); undoAff(p, c, B[0].ts); const md = itemUndo(p, c); imgDel(B.flatMap(picIds)); save(); paint(); reply(id, { mode: md || 'normal' }); }] : null]);
   };
   const dateMenu = (id, e) => {
     const x = dateCur(id), p = D.ppl[id]; if (!x || !p || dateBusy.has(id) || !x.log.includes(e)) return; const lastThem = x.log.filter(v => v.from !== 'sys').at(-1) === e && e.from === 'them' && x.st === 'on';
@@ -1711,7 +1714,7 @@ ${dateRecent(x).map(e => `${e.from === 'me' ? 'USER' : e.from === 'sys' ? 'NOTE'
       ['pencil-simple', '고치기', () => editText('고치기', e.segs.map(s => [s.say != null ? '대사' : '묘사', s.say ?? s.n]), vs => { e.segs.forEach((s, i) => { if (!vs[i]) return; if (s.say != null) { s.say = clip(vs[i], 800); s.ko = ''; } else s.n = clip(vs[i], 2500); }); })],
       e.from === 'them' && canDraw() ? ['images', '이 장면 그리기', () => illMenu(id, x, e)] : null,
       ['trash', '지우기', () => { imgDel((e.pics || []).map(q => q.id)); x.log = x.log.filter(v => v !== e); save(); paint(); }],
-      lastThem ? ['arrow-clockwise', '다시 받기', () => { imgDel((e.pics || []).map(q => q.id)); x.log = x.log.filter(v => v !== e); x.used = Math.max(0, x.used - (e.u || 0)); if (e.b) x.bonus = (x.bonus || 0) + 1; const ud = undoAff(p, D.chats[id], e.ts); if (ud > 0) x.up = Math.max(0, (x.up || 0) - ud); save(); paint(); dateTurn(id); }] : null]);
+      lastThem ? ['arrow-clockwise', '다시 받기', () => { imgDel((e.pics || []).map(q => q.id)); x.log = x.log.filter(v => v !== e); x.used = Math.max(0, x.used - (e.u || 0)); if (e.b) x.bonus = (x.bonus || 0) + 1; const ud = undoAff(p, D.chats[id], e.ts); if (ud > 0) x.up = Math.max(0, (x.up || 0) - ud); const md = itemUndo(p, D.chats[id]); save(); paint(); dateTurn(id, md || 'normal'); }] : null]);
   };
   // 대화방 ⋯ 메뉴: 매칭 삭제 · 차단(풀기) · 반지 돌려주기 · 신고
   const chatMenu = id => { const p = D.ppl[id]; if (!p) return; menuGrid(p.name, [
@@ -1805,7 +1808,7 @@ Reply ONLY JSON: {"mind":""}`, 'Inner thoughts, please.', 600)));
     const now = Date.now(), a0 = p.aff, me = c.mis?.me;
     if (me && ['ask', 'counter', 'accepted'].includes(me.st)) earn(me.reward, '기억 지우개로 사라진 미션 돌려받음');
     for (const k of ['mis', 'knew', 'ignored', 'wait', 'due', 'dAsk', 'peeked', 'thaw']) delete c[k];
-    for (const k of ['ringMsg', 'saw', 'potion', 'potEnd', 'hyp', 'hypEnd']) delete p[k];
+    for (const k of ['ringMsg', 'saw', 'potion', 'potEnd', 'hyp', 'hypEnd', 'itk']) delete p[k]; p.forgot = now;   // 지우기 전의 꿈 · 거울은 나만 다시 볼 수 있고 AI에게는 안 보낸다
     ringSet(p, c, ''); c.sum = ''; D.memAt[id] = now; imgDel(c.msgs.filter(m => m.pic?.id && !m.pic.mine).flatMap(picIds)); c.msgs = []; c.readAt = c.rd = now;
     p.aff = 35 + Math.round(Math.random() * 15); affLog(c, p.aff - a0, '🧹 기억 지우개'); c.affAt = now;
     c.msgs.push({ id: 'z' + uid(), from: 'sys', text: `🧹 ${p.name}님이 나를 잊었어요 · 처음부터 다시 시작해요`, ts: now }); save(); paint();
@@ -1894,7 +1897,7 @@ ${recent(c, 10)}
   const dreamOrb = async id => {
     const v = await askItem('dream', id, '꿈을 들여다보는 중…', (p, c) => `${FRAME}
 You are ${youAre(p)}, a member of Sparkle (a dating app), and last night you dreamed about the user. ${HEAT[heatOf(p)]}
-${meFor(p, c)}${(p.dreams || []).length ? `Earlier dreams (don't repeat them): ${p.dreams.slice(0, 3).map(d => clip(d.text, 80)).join(' / ')}\n` : ''}
+${meFor(p, c)}${(p.dreams || []).some(d => d.ts > (p.forgot || 0)) ? `Earlier dreams (don't repeat them): ${p.dreams.filter(d => d.ts > (p.forgot || 0)).slice(0, 3).map(d => clip(d.text, 80)).join(' / ')}\n` : ''}
 Write the dream: 3-6 sentences of natural Korean in your own first-person voice, as you recall it. Dreamlike and strange the way dreams are, set in your own world, shaped by your feelings for the user (sweet, steamy, anxious, a nightmare…) and what has happened between you. ${SAFE}
 Reply ONLY JSON: {"dream":""}`, out => clip(String(out.dream || '').trim(), 900));
     const p = D.ppl[id]; if (!v || !p) return; const old = p.dreams || [], o = { ts: Date.now(), text: v }; p.dreams = [o, ...old].slice(0, 10); save();
@@ -1903,7 +1906,7 @@ Reply ONLY JSON: {"dream":""}`, out => clip(String(out.dream || '').trim(), 900)
   const mirror = async id => {
     const v = await askItem('mirror', id, '거울을 들여다보는 중…', (p, c) => `${FRAME}
 You are ${youAre(p)}, a member of Sparkle (a dating app). Through a magic mirror (a Sparkle item) the user gets to watch the last three days of your real life in your own world.
-${meFor(p, c)}${p.days?.[0] ? `Last time the mirror showed (continue from it, don't repeat): ${p.days[0].list.map(d => clip(d.text, 120)).join(' / ')}\n` : ''}
+${meFor(p, c)}${p.days?.[0]?.ts > (p.forgot || 0) ? `Last time the mirror showed (continue from it, don't repeat): ${p.days[0].list.map(d => clip(d.text, 120)).join(' / ')}\n` : ''}
 Write it truly in character and true to your world and job: what you actually did (work, training, battles, missions, studies, family, friends, chores, hobbies… whatever your world and life hold), what happened and how you felt. Sparkle and the user come up only as much as your affection makes natural (low: barely or not at all; high: often on your mind). ${SAFE}
 - "days": exactly 3, oldest first; "day": "사흘 전", "그저께", "어제"; "text": 3-5 sentences of vivid, natural Korean narration in the third person, like a glimpse through the glass.
 Reply ONLY JSON: {"days":[{"day":"","text":""}]}`, out => { const L = (Array.isArray(out.days) ? out.days : []).filter(d => d?.text).slice(0, 3).map(d => ({ day: clip(d.day, 10), text: clip(d.text, 800) })); return L.length ? L : null; });
@@ -2070,8 +2073,8 @@ Reply ONLY JSON: {"description":"","personality":"","scenario":"","first_mes":""
   // 대화방 + › 아이템: 지금 이 사람에게 쓸 수 있는 것만
   const itemMenu = id => {
     const p = D.ppl[id], c = D.chats[id]; if (!p || !c) return;
-    const live = p.st === 'match' && !p.blk && !p.frz, fe = canFeather(p);
-    const fn = { eye: () => peek(p), orb: () => mindPeek(id), glasses: () => glasses(id), mirror: () => mirror(id), dream: () => dreamOrb(id), potion: () => potion(id), jeal: () => jeal(id), hyp: () => hypno(id), stop: () => freeze(id), erase: () => erase(id), feather: () => feather(id), soul: () => soulMenu(id) };
+    const live = p.st === 'match' && !p.blk && !p.frz, fe = canFeather(p), dt = ui.view?.t === 'date' && ui.view.id === id && !ui.view.past && dateCur(id)?.st === 'on';   // 데이트 화면에서 쓰면 데이트에
+    const fn = { eye: () => peek(p), orb: () => mindPeek(id, dt), glasses: () => glasses(id), mirror: () => mirror(id), dream: () => dreamOrb(id), potion: () => potion(id, dt), jeal: () => jeal(id, dt), hyp: () => hypno(id, dt), stop: () => freeze(id), erase: () => erase(id), feather: () => feather(id), soul: () => soulMenu(id) };
     const ok = k => k === 'feather' ? fe : k === 'eye' ? !p.peek : ITEMS[k][3] === 'know' || live;
     const m = api.modal({ title: `${p.name}님에게 쓸 아이템`, body: h('div.spk-form',
       p.frz ? h('button.spk-btn.spk-pri', { type: 'button', onclick: () => { m.close(); thaw(id); } }, '⏳ 시간 풀기 (무료)') : null,
