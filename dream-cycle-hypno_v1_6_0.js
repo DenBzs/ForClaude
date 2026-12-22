@@ -3,7 +3,7 @@
 // 기록은 대화방마다 확장 저장소에 남는다 (앱 데이터 · 드림 월드는 건드리지 않는다). 날짜는 그 방의 이야기 시계, 없으면 오늘.
 // 주기는 방마다 스토리 · 실제 모드를 고른다. 실제 기록은 한 벌을 모든 방이 같이 보고 날짜는 늘 현실 날짜다.
 export const manifest = {
-  id: 'dream-cycle-hypno', name: '주기 · 최면', version: '1.5.1', author: 'Z',
+  id: 'dream-cycle-hypno', name: '주기 · 최면', version: '1.6.0', author: 'Z',
   description: '대화방 서랍에 주기(생리 · 배란 · 오메가 히트) 칸과 최면 칸을 더한다. 방마다 따로 켜고, 켜 두면 캐릭터가 알고 반응한다.',
 };
 
@@ -12,7 +12,7 @@ export function activate(api) {
   const T = s => document.createTextNode(String(s ?? ''));
   const kids = x => [x].flat(Infinity).filter(n => n != null && n !== false);
 
-  // ───────── 저장: { me: 실제 주기 기록, rooms: { 대화방 id: { c: 주기, y: 최면, b: 분기 물어봄, m: 'me' 면 주기 실제 모드, me: 실제 모드의 방 설정 } } } · 지운 대화방 몫은 정리한다 ─────────
+  // ───────── 저장: { conn: 쓸 AI 연결 id (없으면 메인 연결), me: 실제 주기 기록, rooms: { 대화방 id: { c: 주기, y: 최면, b: 분기 물어봄, m: 'me' 면 주기 실제 모드, me: 실제 모드의 방 설정 } } } · 지운 대화방 몫은 정리한다 ─────────
   // 불러오기에 실패하면 저장하지 않는다 (빈 데이터로 덮어쓰지 않게)
   let D = { rooms: {} }, saveT = 0, gone = false, loaded = false, broken = false, saveErr = false, bigWarned = false;
   const BIG = 5e6;   // 이만큼 넘으면 한 번 알린다 (저장할 때마다 통째로 쓰므로 커질수록 무거워진다)
@@ -90,6 +90,19 @@ export function activate(api) {
   const step = (v, unit, fn) => h('div.dch-step', h('button', { type: 'button', 'aria-label': '빼기', onclick: () => fn(-1) }, '−'), h('b', v + unit), h('button', { type: 'button', 'aria-label': '더하기', onclick: () => fn(1) }, '+'));
   const chip = (label, on, onclick) => h('button.dch-chip' + (on ? '.on' : ''), { type: 'button', onclick }, label);
   const tip = text => h('p.dch-tip', text);
+  // 일기 · 저항 스캔 · 깨어난 뒤 반응에 쓸 AI 연결 (모든 방 공통). 안 고르면 드림랜드가 메인 연결로 보낸다
+  const ask = async (sys, usr) => {
+    if (!D.conn) return api.ai.quick(sys, usr);
+    const conn = api.data.get('conns', D.conn); if (!conn) throw new Error('고른 AI 연결이 없어졌어요');
+    return api.ai.quick(sys, usr, { conn });
+  };
+  const connPick = () => {
+    const list = (api.data.conns || []).filter(c => !String(c.provider || '').startsWith('tts_')), opt = (v, t) => h('option', { value: v }, t);
+    const el = h('select.inp', { 'aria-label': '쓸 AI 연결', onchange: e => { if (e.target.value) D.conn = e.target.value; else delete D.conn; save(); paintAll(); } },
+      opt('', '메인 연결'), list.map(c => opt(c.id, c.name + (c.model ? ' · ' + c.model : ''))), D.conn && !list.some(c => c.id === D.conn) ? opt(D.conn, '없어진 연결') : null);
+    el.value = D.conn || '';
+    return h('label.dch-df', h('small', '일기 · 저항 스캔 · 깨어난 뒤 반응에 쓸 AI (모든 방 공통)'), el);
+  };
   const av = (id, cls) => api.avatar(charOf(id) || { name: '?' }, cls || '');
 
   // ───────── 다시 그리기: 서랍 칸 · 열린 창 ─────────
@@ -559,7 +572,7 @@ export function activate(api) {
           h('div.dch-sub', '반응 · 말투와 태도는 캐릭터 성격대로'),
           h('div.dch-chips', [['know', '🤫 알고만'], ['some', '💬 가끔 반응'], ['lots', '🔥 자주 반응']].map(x => chip(x[1], c.react === x[0], set(() => { c.react = x[0]; })))),
         ] : null),
-      c.me ? null : copyBtn(chat),
+      c.me ? null : [h('div.dch-card', connPick()), copyBtn(chat)],
       h('div.dch-acts',
         api.btn('이 방에서 끄기', { onclick: once(() => { c.on = false; changed('c'); M?.close(); api.toast('주기를 껐어요 · 기록은 남아 있어요'); }) }),
         api.btn('기록 지우기', { cls: 'danger', onclick: async () => {
@@ -664,13 +677,13 @@ export function activate(api) {
     const m = stamp(chat);   // 기다리는 동안 방을 옮겨도 쓰기 시작한 자리로 적는다
     diaryBusy = chat.id; paintAll();
     try {
-      const text = cleanOut(await api.ai.quick(sys, usr), name);
+      const text = cleanOut(await ask(sys, usr), name);
       if (gone) return;
       if (room(chat.id)?.c !== c) return;   // 쓰는 동안 기록을 지웠으면 버린다
       if (!text) { api.toast('일기를 못 받았어요. 다시 눌러 주세요', 'err'); return; }
       c.diary.unshift({ id: uid(), d: str(t), who, k: k[0], sub: k[1], text, m }); c.diary = c.diary.slice(0, 30);
       api.toast('📔 ' + name + '의 일기');
-    } catch (e) { if (!gone) api.toast('일기를 못 썼어요: ' + (e?.message || e) + ' · 보조 연결을 확인해 주세요', 'err'); }
+    } catch (e) { if (!gone) api.toast('일기를 못 썼어요: ' + (e?.message || e) + ' · AI 연결을 확인해 주세요', 'err'); }
     finally { diaryBusy = ''; if (!gone) changed('c'); }
   };
 
@@ -840,13 +853,13 @@ export function activate(api) {
       (rc ? '## RECENT STORY (oldest first)\n' + rc + '\n\n' : '') + (old ? '## LAST TIME (make it different)\n' + old + '\n\n' : '') + '[ANSWER]';
     aftBusy.add(key);
     try {
-      const t = String(await api.ai.quick(sys, usr) || '').replace(/<[^>]*>/g, ''), m = t.match(/\b(ALL|PART|NONE|FAKE)\b/i);
+      const t = String(await ask(sys, usr) || '').replace(/<[^>]*>/g, ''), m = t.match(/\b(ALL|PART|NONE|FAKE)\b/i);
       if (gone || room(chat.id)?.y !== y || y.mem[id] !== k || !y.woke.includes(id)) return;   // 그사이 바뀌었으면 버린다
       if (k === 'ai' && !m) { api.toast(name + '의 반응을 못 정했어요. 암시 창에서 다시 정할 수 있어요', 'err'); return; }
       const how = (m ? t.slice(t.indexOf(m[0]) + m[0].length) : t).split('\n').map(l => l.replace(/^[\s:：\-–·*]+|line\s*[12]\s*[:：]\s*/gi, '').trim()).filter(l => l && !/^\(.*\)$/.test(l))[0] || '';
       y.aft[id] = { m: k === 'ai' ? m[1].toLowerCase() : k, how: how.slice(0, 200) };
       api.toast('💭 ' + name + ' · 깨어난 뒤 반응이 정해졌어요');
-    } catch (e) { if (!gone) api.toast(name + '의 반응을 못 정했어요: ' + (e?.message || e) + ' · 보조 연결을 확인해 주세요', 'err'); }
+    } catch (e) { if (!gone) api.toast(name + '의 반응을 못 정했어요: ' + (e?.message || e) + ' · AI 연결을 확인해 주세요', 'err'); }
     finally { aftBusy.delete(key); if (!gone) changed('y'); }
   };
 
@@ -869,6 +882,7 @@ export function activate(api) {
     const foot = [
       row('채팅마다 최면도 감소', '캐릭터 답장마다 저항만큼 줄고 0%면 풀려요', sw(y.decay, set(() => { y.decay = !y.decay; }), '채팅마다 최면도 감소')),
       row('혼자 있으면 풀림', '건 사람과 떨어지면 제정신 · 다시 만나면 바로 다시 걸려요', sw(!!y.alone, set(() => { y.alone = !y.alone; }), '혼자 있으면 풀림')),
+      connPick(),
       h('div.dch-acts', api.btn('이 방에서 끄기', { onclick: once(() => { y.on = false; changed('y'); api.toast('최면을 껐어요 · 기록은 남아 있어요'); }) })),
     ];
     if (!ids.length) return [ltm, tip('이 방에 캐릭터가 있어야 걸 수 있어요.'), ...foot];
@@ -960,13 +974,13 @@ export function activate(api) {
     const y0 = hyp(chat);
     scanBusy = cid; paintKind('y');
     try {
-      const s = String(await api.ai.quick(sys, sh ? '## ' + name + '\n' + sh : name) || '').replace(/<[^>]*>/g, ''), m = s.match(/\b(LOW|MID|HIGH)\b/i);
+      const s = String(await ask(sys, sh ? '## ' + name + '\n' + sh : name) || '').replace(/<[^>]*>/g, ''), m = s.match(/\b(LOW|MID|HIGH)\b/i);
       if (gone || (y0 && room(chat.id)?.y !== y0)) return;   // 스캔하는 동안 기록을 지웠으면 버린다
       if (!m) { api.toast('스캔 결과를 못 읽었어요. 다시 눌러 주세요', 'err'); return; }
       const why = s.slice(s.indexOf(m[0]) + m[0].length).split('\n').map(l => l.replace(/^[\s:：\-–·*]+|line\s*2\s*[:：]\s*/gi, '').trim()).filter(Boolean)[0] || '';
       const y = hyp(chat, true); y.res[cid] = { r: m[1].toLowerCase(), why: why.slice(0, 40) };
       api.toast('🔍 ' + name + ' · ' + RES[y.res[cid].r][0]);
-    } catch (e) { if (!gone) api.toast('스캔하지 못했어요: ' + (e?.message || e) + ' · 보조 연결을 확인해 주세요', 'err'); }
+    } catch (e) { if (!gone) api.toast('스캔하지 못했어요: ' + (e?.message || e) + ' · AI 연결을 확인해 주세요', 'err'); }
     finally { scanBusy = ''; if (!gone) changed('y'); }
   };
 
@@ -1093,7 +1107,7 @@ export function activate(api) {
 .dch-hero.mini { padding: 8px 12px; } .dch-hero.mini > div { flex-direction: row; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; } .dch-hero.mini b { font-size: 20px; }
 .dch-dates { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; } .dch-df { flex: 1 1 130px; min-width: 0; display: flex; flex-direction: column; gap: 4px; } .dch-df small { color: var(--dim); font-size: 12px; }
 .dch-df input { width: 100%; box-sizing: border-box; min-height: 44px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; font-size: 16px; }
-.dch-card > .dch-df { flex: 0 0 auto; }
+.dch > .dch-df, .dch-card > .dch-df { flex: 0 0 auto; }
 .dch-ta { width: 100%; box-sizing: border-box; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; font-size: 16px; line-height: 1.5; resize: vertical; }
 .dch-d .dch-mm { position: absolute; top: 2px; left: 5px; font-size: 10px; font-style: normal; } .dch-leg .l-n::before { content: '✎'; background: none; width: auto; height: auto; }
 .dch-big1 { font-size: 20px; } .dch-hr { display: flex; align-items: center; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--line); }
