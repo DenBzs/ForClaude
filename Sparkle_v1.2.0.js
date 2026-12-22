@@ -101,7 +101,7 @@ export function activate(api) {
   const ready = (async () => {
     let v = null, bad = false; try { v = await api.store.get(KEY); } catch (err) { bad = true; console.warn('[dream-sparkle] load', err); }
     if (!v && !bad) {   // 예전에는 세계마다 따로였다: 사람 · 대화가 가장 많은 것을 가져온다
-      try { const w = await api.store.get('worlds'); let n = -1; for (const x of w?.list || [{ id: 'main' }]) { const d = await api.store.get(x.id === 'main' ? 'data' : 'data:' + x.id); const k = d ? Object.keys(d.ppl || {}).length + Object.keys(d.chats || {}).length : -1; if (k > n) { n = k; v = d; } } } catch { }
+      try { const w = await api.store.get('worlds'); let n = -1; for (const x of w?.list || [{ id: 'main' }]) { const d = await api.store.get(x.id === 'main' ? 'data' : 'data:' + x.id); const k = d ? Object.keys(d.ppl || {}).length + Object.keys(d.chats || {}).length : -1; if (k > n) { n = k; v = d; } } } catch (err) { bad = true; console.warn('[dream-sparkle] load old', err); }
       if (v) { v.memAt = {}; if (v.cfg?.heat === 'sweet') v.cfg.heat = 'mix'; }
     }
     D = merge(v); applyLists(); D.me.hobbies = (D.me.hobbies || []).map(hob);   // 관심사는 자유 글
@@ -144,11 +144,11 @@ export function activate(api) {
   // ───────── 스파클 (재화) ─────────
   const WAL = () => D.wallet;
   const earn = (n, why) => { if (!n) return; const w = WAL(); w.n += n; w.log.unshift({ n, why, ts: Date.now() }); w.log.length = Math.min(w.log.length, 80); save(); flash(`+${n} 스파클 · ${why}`); };
-  let paying = false;   // 확인 창이 떠 있는 동안 또 누르면 무시 (두 번 결제 방지)
+  let askNo = 0, askAt = 0;   // 두 번 결제 방지: 연달아 누르면 무시하고, 확인 창이 겹치면 마지막 것만 받는다 (답 없이 닫혀도 다음 결제는 막히지 않는다)
+  const askPay = async (...a) => { if (Date.now() - askAt < 600) return false; askAt = Date.now(); const no = ++askNo, ok = await api.confirm(...a); if (no !== askNo) return false; askAt = 0; return ok; };
   const pay = async (n, why, ask = true) => {
-    if (paying) return false;
     const w = WAL(); if (w.n < n) { api.toast(`스파클이 모자라요 (${w.n} / ${n})`, 'err'); return false; }
-    if (ask) { paying = true; try { if (!(await api.confirm(`${why}에 ${n} 스파클을 쓸까요? (지금 ${w.n})`, `${n} 스파클 쓰기`))) return false; } finally { paying = false; } if (w.n < n) { api.toast(`스파클이 모자라요 (${w.n} / ${n})`, 'err'); return false; } }
+    if (ask) { if (!(await askPay(`${why}에 ${n} 스파클을 쓸까요? (지금 ${w.n})`, `${n} 스파클 쓰기`))) return false; if (w.n < n) { api.toast(`스파클이 모자라요 (${w.n} / ${n})`, 'err'); return false; } }
     w.n -= n; w.log.unshift({ n: -n, why, ts: Date.now() }); w.log.length = Math.min(w.log.length, 80); save(); paint(); return true;
   };
   // 아이템 쓰기 — 보유한 게 있으면 하나 쓰고, 없으면 그 자리에서 구매해서 바로 쓴다 (못 쓰면 돌려준다)
@@ -156,9 +156,8 @@ export function activate(api) {
   const iName = k => `${ITEMS[k][0]} ${ITEMS[k][1]}`;
   const useIt = async (k, p, note = '') => {
     const inv = D.inv ||= {}, n = inv[k] || 0, [e, name, price] = ITEMS[k], w = WAL();
-    if (paying) return false;
     if (!n && w.n < price) { api.toast(`스파클이 모자라요 (${w.n} / ${price})`, 'err'); return false; }
-    paying = true; try { if (!(await api.confirm(`${note ? note + '\n\n' : ''}${p.name}님에게 ${e} ${eul(name)} 쓸까요? ${n ? `(${n}개 보유)` : `보유한 게 없어서 ${price} 스파클로 구매해서 바로 써요 (지금 ${w.n})`}`, n ? '쓰기' : `${price} 스파클로 쓰기`, !!note))) return false; } finally { paying = false; }
+    if (!(await askPay(`${note ? note + '\n\n' : ''}${p.name}님에게 ${e} ${eul(name)} 쓸까요? ${n ? `(${n}개 보유)` : `보유한 게 없어서 ${price} 스파클로 구매해서 바로 써요 (지금 ${w.n})`}`, n ? '쓰기' : `${price} 스파클로 쓰기`, !!note))) return false;
     if (inv[k] > 0) { inv[k]--; save(); paint(); return true; }
     return pay(price, `${p.name}님에게 ${e} ${name} 구매해서 바로 쓰기`, false);
   };
@@ -482,11 +481,13 @@ export function activate(api) {
   const digest = (key, name, c, force = false, me = '') => {   // me: 익명 쪽지에서 쓰는 내 닉네임 (실명은 넣지 않는다)
     if ((!D.cfg.memOn && !force) || memBusy) return;
     const un = memNew(key, c), nn = un.filter(m => m.from !== 'sys'); if (force ? !nn.length : nn.length < 40) return;
-    const chunk = force ? un : un.slice(0, un.indexOf(nn[29]) + 1), upTo = chunk.at(-1).ts, p = D.ppl[key], H = WM(), day = ts => H ? H.day(ts) : new Date(ts - 5 * 36e5).toISOString().slice(0, 10); memBusy = true;
-    const byDay = new Map(); for (const m of chunk) { const k = day(m.ts); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(m); }
+    const at = D.memAt[key] || 0, p = D.ppl[key], H = WM(), day = ts => H ? H.day(ts) : new Date(ts - 5 * 36e5).toISOString().slice(0, 10); let upTo = at; memBusy = true;
+    const byDay = new Map(), end = nn[force ? 99 : 29] || un.at(-1);   // 답이 잘리지 않게 한 번에 8일치까지 (직접 요약은 메시지 100개까지)
+    for (const m of un) { const k = day(m.ts); if (!byDay.has(k)) { if (byDay.size === 8) break; byDay.set(k, []); } byDay.get(k).push(m); upTo = m.ts; if (m === end) break; }
     const body = [...byDay].map(([k, l]) => `## ${k}\n${l.map(m => memLine(m, name, me || undefined)).join('\n')}`).join('\n\n');
     return T('대화 기억', () => ask(`You write memory notes from a chat on Sparkle, a dating app, between the user (${me ? `anonymous blind notes, nickname "${me}"; never write any other name for the user` : `${realName()}, who goes by "${userName()}" on Sparkle`}) and ${name}. Lines in (parentheses) are app events. Focus on the big moments and how each one changed things between them: the first talk, confessions, gifts and rings, dates, fights and making up, secrets or identities revealed, promises and plans, missions. Small talk gets a few words at most. One note per day heading below, English, short bullet lines, at most 700 characters per day (a quiet day can be one line). Reply ONLY JSON: {"notes":{"YYYY-MM-DD":"…"}}`, body, 2000, [], 'memConn'))
-      .then(raw => { const j = json(raw), lines = [];
+      .then(raw => { const j = json(raw), lines = []; if ((D.chats[key] || D.notes[key]) !== c || (D.memAt[key] || 0) !== at) return;   // 기다리는 사이 지웠거나 기억 지우개를 썼으면 버린다
+        if (![...byDay.keys()].some(k => String(j?.notes?.[k] || '').trim())) throw new Error('no notes');   // 빈 답이면 요약한 셈 치지 않고 다음에 다시
         for (const [k, l] of byDay) { const t = String(j?.notes?.[k] || '').trim(); if (!t || t === '-') continue; lines.push(`${k}: ${t}`);
           if (H && p?.cid) for (const w of worldsOf(p.cid)) { try { H.add(w.id, 'dream-sparkle', `스파클 ${name}`, clip(t, 1400), [p.cid], l.at(-1).ts, { day: k, src: { k: key, from: l[0].ts, to: l.at(-1).ts } }); } catch (err) { console.warn('[dream-sparkle] world memory', err); } } }
         memPut(c, lines, name); D.memAt[key] = upTo; save(); })
@@ -553,7 +554,7 @@ export function activate(api) {
   const allPics = p => [...picIds(p), ...(p.more || []).flatMap(picIds), ...(p.refId ? [p.refId] : [])];
   const openMore = async (p, x) => { if (x.open || !(await pay(PRICE.more, `${p.name}님 사진 더 보기`))) return; x.open = true; if (p.trueLook && x.id.endsWith('~m1')) p.saw = true; save(); paint(); if (canDraw() && !x.pic?.id) drawItem(x); };   // 불러온 카드는 사진이 이미 있다   // 그리다 실패해도 돌려주지 않는다 (다시 그리기는 무료)
   // 현대가 아닌데 종족을 안 적었으면 비워 두고(undefined) 다음 답장 때 묻는다
-  const origin = (x, slot) => { const g = c => GEN_ALL[c] ? c : ''; return { genre: g(x.genre) || slot || 'modern', world: clip(noV(x.world), 40), src: clip(x.src, 40), canon: !!x.canon, era: clip(x.era, 40), ageKo: clip(x.ageKo, 30), race: (r => !r ? ((g(x.genre) || slot || 'modern') === 'modern' ? '' : undefined) : /^(인간|사람|human)$/i.test(r) ? '' : clip(r, 20))(String(x.race ?? '').trim()), secret: clip(noS(x.secret), 200), hidHob: clip(x.hidHob, 120), via: clip(x.via, 80), why: clip(x.why, 240), spk: clip(x.spk, 240) }; };
+  const origin = (x, slot) => { const g = c => GEN_ALL[c] ? c : ''; return { genre: g(x.genre) || slot || 'modern', world: clip(noV(x.world), 40), src: clip(x.src, 40), canon: yes(x.canon), era: clip(x.era, 40), ageKo: clip(x.ageKo, 30), race: (r => !r ? ((g(x.genre) || slot || 'modern') === 'modern' ? '' : undefined) : /^(인간|사람|human)$/i.test(r) ? '' : clip(r, 20))(String(x.race ?? '').trim()), secret: clip(noS(x.secret), 200), hidHob: clip(x.hidHob, 120), via: clip(x.via, 80), why: clip(x.why, 240), spk: clip(x.spk, 240) }; };
   let finding = false;
   const findPeople = async () => {
     if (finding) return; const free = freeLeft() > 0;
@@ -598,8 +599,8 @@ Reply ONLY JSON: {"people":[{"name":"","char":"","age":25,"gender":"m","cc":"kr"
           const ix = ci++; if (!x?.name) continue; const c = x.char && chars().find(y => y.name === x.char && canChar.includes(y.id) && !shown.has(y.id)); if (c && D.chr[c.id] === 'call') D.chr[c.id] = 'meet';
           const g0 = GEN_ALL[x.genre] ? x.genre : slots[news.length] || 'modern', cc = CC[String(x.cc || '').toLowerCase()] ? String(x.cc).toLowerCase() : g0 === 'modern' ? rnd(ccs) : 'kr';   // 현대가 아니면 무작위 대신 한국어
           const p = { id: c ? 'c-' + c.id : 'u' + uid(), kind: c ? 'char' : 'mob', cid: c?.id || '', name: clip(c?.name || x.name, 30), age: Math.max(20, Math.min(60, Math.round(+x.age || 27))), gender: x.gender === 'f' ? 'f' : 'm', cc, ccv: 1, nameKo: hasKo(c?.name || x.name) || !hasKo(x.nameKo) ? '' : clip(x.nameKo, 30), job: clip(x.job, 30), height: Math.round(+x.height || 0) || '',
-            type: TYPES[x.type] ? x.type : rnd(Object.keys(TYPES)), traits: okList(x.traits, TRAITS, 5), hobbies: freeList(x.hobbies, 4), wish: WISH[x.wish] ? x.wish : 'slow', real: REAL[x.real] ? x.real : WISH[x.wish] ? x.wish : 'slow', realX: clip(String(x.realX || '').trim(), 60), sparkNeed: !!x.sparkNeed, on: okList(x.on, TRAITS, 3), off: okList(x.off, TRAITS, 2),
-            bio: clip(x.bio, 200), ko: cc === 'kr' ? '' : clip(x.ko, 200), look: clip(x.look, 300), shot: clip(x.shot, 160), shotKo: clip(x.shotKo, 80), moreAI: (Array.isArray(x.more) ? x.more : []).filter(m => m?.shot).slice(0, 2).map(m => [clip(m.shot, 160), clip(m.shotKo, 80) || '사진']), heat: pickHeat(), adult: ADULT[x.adult] ? x.adult : '', ...(c ? {} : origin(x, slots[news.length])), likesMe: !!x.likesMe, sparkedMe: !!x.likesMe && !!x.sparkMe, first: x.likesMe ? 'them' : '', aff: Math.max(5, Math.min(75, Math.round((+x.aff || 40) + Math.random() * 10 - 5))), sparkBy: (Array.isArray(x.sparkFrom) ? x.sparkFrom : x.sparkFrom ? [x.sparkFrom] : []).slice(0, 4).map(n => clip(n, 20)).filter(n => n && n !== 'me'), st: 'deck', bt, at: Date.now() + news.length, seen: Date.now() - Math.floor(Math.random() * 6) * 36e5 };
+            type: TYPES[x.type] ? x.type : rnd(Object.keys(TYPES)), traits: okList(x.traits, TRAITS, 5), hobbies: freeList(x.hobbies, 4), wish: WISH[x.wish] ? x.wish : 'slow', real: REAL[x.real] ? x.real : WISH[x.wish] ? x.wish : 'slow', realX: clip(String(x.realX || '').trim(), 60), sparkNeed: yes(x.sparkNeed), on: okList(x.on, TRAITS, 3), off: okList(x.off, TRAITS, 2),
+            bio: clip(x.bio, 200), ko: cc === 'kr' ? '' : clip(x.ko, 200), look: clip(x.look, 300), shot: clip(x.shot, 160), shotKo: clip(x.shotKo, 80), moreAI: (Array.isArray(x.more) ? x.more : []).filter(m => m?.shot).slice(0, 2).map(m => [clip(m.shot, 160), clip(m.shotKo, 80) || '사진']), heat: pickHeat(), adult: ADULT[x.adult] ? x.adult : '', ...(c ? {} : origin(x, slots[news.length])), likesMe: yes(x.likesMe), sparkedMe: yes(x.likesMe) && yes(x.sparkMe), first: yes(x.likesMe) ? 'them' : '', aff: Math.max(5, Math.min(75, Math.round((+x.aff || 40) + Math.random() * 10 - 5))), sparkBy: (Array.isArray(x.sparkFrom) ? x.sparkFrom : x.sparkFrom ? [x.sparkFrom] : []).slice(0, 4).map(n => clip(n, 20)).filter(n => n && n !== 'me'), st: 'deck', bt, at: Date.now() + news.length, seen: Date.now() - Math.floor(Math.random() * 6) * 36e5 };
           if (D.ppl[p.id]) continue;
           if (!c) { if (nhs.includes(ix)) p.nh = 1; const hd = hid[ix];
             if (hd && x.trueLook && p.secret) { Object.assign(p, { hide: hd, trueRace: clip(x.trueRace, 20), trueAge: clip(x.trueAge, 30), trueLook: clip(x.trueLook, 300), awe: x.awe === true || x.awe === 'true' || gods.includes(ix) ? 1 : 0, tlv: 2, leak: clip(x.leak, 120), leakKo: clip(x.leakKo, 60), hideWhy: clip(x.hideWhy, 120) }); if (p.leak) p.moreAI[1] = [`${SLIP[hd]}${p.leak}`, slipKo(hd, p.leakKo)]; hideAge(p); } }
@@ -730,7 +731,7 @@ Reply ONLY JSON: {"people":[{"name":"","char":"","age":25,"gender":"m","cc":"kr"
     if (p.trueLook && p.leak && !p.leakKo && typeof out?.leakKo === 'string' && out.leakKo.trim()) { p.leakKo = clip(out.leakKo.trim(), 60); const m1 = p.more?.[1]; if (m1 && /^(들킨 사진|어딘가 이상한 사진)$/.test(m1.shotKo || '')) { m1.shotKo = slipKo(p.hide, p.leakKo); if (m1.pic) m1.pic.ko = m1.shotKo; } }
     if (p.trueLook && p.trueAge === undefined && typeof out?.trueAge === 'string') p.trueAge = clip(out.trueAge.trim(), 30);
     if (p.trueLook && !p.trueRace && typeof out?.trueRace === 'string' && out.trueRace.trim()) p.trueRace = clip(out.trueRace.trim(), 20);
-    if (p.realX === undefined && typeof out?.realX === 'string') { p.realX = clip(out.realX.trim(), 60); p.sparkNeed = !!out.sparkNeed; }
+    if (p.realX === undefined && typeof out?.realX === 'string') { p.realX = clip(out.realX.trim(), 60); p.sparkNeed = yes(out.sparkNeed); }
   };
   // 한국어로 써야 하는데 원문이 외국어 · 번역 칸이 한국어면 번역을 쓴다
   const koText = (cc, text, ko) => cc === 'kr' && !hasKo(text) && hasKo(ko) ? ko : text;
@@ -1040,10 +1041,10 @@ Reply ONLY JSON: {"posts":[{"nick":"","gender":"m","cc":"","fl":"","from":"","pi
     const claims = [];
     const link = (list, made) => made.forEach(c => { if (!c) return; const v = c.re; delete c.re; const par = typeof v === 'number' || /^\d+$/.test(String(v ?? '')) ? made[+v] : v ? list.find(x => x.id === String(v).replace(/[[\]]/g, '')) : null; if (par && par !== c) { c.to = par.to || par.id; if (par.to) c.at = par.me ? myNick() : par.nick; if (par.me) c.rme = 1; } });
     (Array.isArray(out.posts) ? out.posts : []).slice(0, 6).forEach((x, i) => { if (!x?.title && !x?.text) return; const t = now - (5 - i) * 50000, ps = person(x);
-      const p = { id: 'b' + uid(), reg: regOf(ps.cc), genre: GEN_ALL[x.genre] ? x.genre : g0, cat: scan && x.sc ? 'expose' : BCAT[x.cat] ? x.cat : BCAT[cat] ? cat : '', ...ps, title: clip(x.title || x.text, 80), text: clip(x.text, 2000), ko: x.titleKo || x.textKo ? { title: clip(x.titleKo, 80), text: clip(x.textKo, 2000) } : null, ts: t, likes: Math.max(0, Math.round(+x.likes || 0)), dis: Math.max(0, Math.min(500, Math.round(+x.dis || 0))), cmts: [] };
+      const p = { id: 'b' + uid(), reg: regOf(ps.cc), genre: GEN_ALL[x.genre] ? x.genre : g0, cat: scan && yes(x.sc) ? 'expose' : BCAT[x.cat] ? x.cat : BCAT[cat] ? cat : '', ...ps, title: clip(x.title || x.text, 80), text: clip(x.text, 2000), ko: x.titleKo || x.textKo ? { title: clip(x.titleKo, 80), text: clip(x.textKo, 2000) } : null, ts: t, likes: Math.max(0, Math.round(+x.likes || 0)), dis: Math.max(0, Math.min(500, Math.round(+x.dis || 0))), cmts: [] };
       if (x.image) p.pic = bPic(x, ps);
       const po = x.poll, pk = Array.isArray(po?.opts) ? po.opts.map(String).filter(Boolean).slice(0, 4) : []; if (pk.length >= 2) p.poll = { opts: pk.map((t, j) => ({ t: clip(t, 40), ko: clip(po.optsKo?.[j], 40), n: Math.max(0, Math.min(5000, Math.round(+po.votes?.[j] || Math.random() * (p.likes / 2 + 8)))) })), done: false };
-      if (scan && x.sc && !got) { got = true; if (scan === 'big') { p.hot = now; noti('hot', `🔥 게시판에 스캔들이 터졌어요 · 「${clip(p.ko?.title || p.title, 24)}」`, '', p.id); } }
+      if (scan && yes(x.sc) && !got) { got = true; if (scan === 'big') { p.hot = now; noti('hot', `🔥 게시판에 스캔들이 터졌어요 · 「${clip(p.ko?.title || p.title, 24)}」`, '', p.id); } }
       const made = (Array.isArray(x.cmts) ? x.cmts : []).slice(0, 8).map((c, j) => cmt(c, t + (j + 1) * 30000)); link([], made); p.cmts = made.filter(Boolean); p.cmts.forEach(c => delete c.nt); news.push(p); });
     // 갓 올라온 글이 한꺼번에 Hot이 되지 않게 — Hot 기준을 넘는 새 글은 가끔(35%), 가장 많은 하나만. 큰 스캔들 글은 그대로
     const big = news.filter(p => !p.hot && p.likes >= HOT_L).sort((a, b) => b.likes - a.likes);
@@ -1241,7 +1242,7 @@ ${dateRecent(x).map(e => `${e.from === 'me' ? 'USER' : e.from === 'sys' ? 'NOTE'
       .then(raw => { const t = String(raw || '').replace(/^```\w*\n?|```$/g, '').trim(); if (!t) throw new Error('empty'); x.sum = clip(t, 2000); x.sumTs = upTo; save(); })
       .catch(err => console.warn('[dream-sparkle] date summary', err)).finally(() => dsumBusy.delete(x.id)); };
   // 데이트 삽화 — 턴마다 AI가 장면(ill)을 같이 보낸다 · 배경만 · 배경 + 상대 · 배경 + 상대 + 나
-  const illOf = (v, n) => v && typeof v === 'object' && (v.scene || v.place) ? { at: Math.max(0, Math.min(n - 1, Math.round(+v.at || 0))), who: ['bg', 'them', 'both'].includes(v.who) ? v.who : 'them', scene: clip(v.scene, 300), place: clip(v.place, 200), draw: !!v.draw } : undefined;
+  const illOf = (v, n) => v && typeof v === 'object' && (v.scene || v.place) ? { at: Math.max(0, Math.min(n - 1, Math.round(+v.at || 0))), who: ['bg', 'them', 'both'].includes(v.who) ? v.who : 'them', scene: clip(v.scene, 300), place: clip(v.place, 200), draw: yes(v.draw) } : undefined;
   const ptag = p => p.nh || (p.shown && p.trueLook) ? (p.gender === 'f' ? '1girl, monster girl, humanoid' : '1boy, monster boy, humanoid') : p.gender === 'f' ? '1girl, woman' : '1boy, man';
   const drawIll = (id, e, who0) => { const x = dateCur(id), p = D.ppl[id]; if (!x || !p || !x.log.includes(e) || !canDraw()) return; const dc = D.cfg.date, who = who0 || (dc.illWho !== 'ai' && ['bg', 'them', 'both'].includes(dc.illWho) ? dc.illWho : e.ill?.who || 'them'), wid = DID;
     return enqueue('il' + e.id, async () => { try {
@@ -2140,14 +2141,14 @@ Reply ONLY JSON: {"description":"","personality":"","scenario":"","first_mes":""
       actions: [{ label: '닫기' }] }); };
   // 기억 보기 — 이 사람과의 대화 · 데이트 요약 (AI에게 그대로 가요 · 영어)
   const memView = id => { const nt = D.notes[id], p = nt ? { name: nt.nick } : D.ppl[id], c = nt || D.chats[id]; if (!p || !c) return; let busyM = false; const box = h('div.spk-form.spk-scrollf');   // 쪽지 기억도 같은 창
-    const lines = () => (c.sum || '').split('\n').filter(t => t.trim());
+    const lines = () => (c.sum || '').split('\n').filter(t => t.trim()), spot = (t, i) => { const a = lines(); return a[i] === t ? i : a.indexOf(t); };   // 창을 연 사이 줄이 밀려도 그 줄만
     const draw = () => { const L = lines(), n = (c.sum || '').length, un = c.msgs.filter(m => m.ts > (D.memAt[id] || 0) && m.from !== 'sys').length;
       const row = (t, i) => h('div.spk-memr', h('p', U(t)),
-        h('button.spk-ib', { type: 'button', title: '고치기', 'aria-label': '고치기', onclick: () => editText('기억 고치기', [['', t]], ([v]) => { const a = lines(); a[i] = v; c.sum = a.filter(s => s.trim()).join('\n'); draw(); }) }, icon('pencil-simple', 16)),
-        h('button.spk-ib', { type: 'button', title: '지우기', 'aria-label': '지우기', onclick: async () => { if (!(await api.confirm('이 기억을 지울까요?', '지우기', true))) return; const a = lines(); a.splice(i, 1); c.sum = a.join('\n'); save(); draw(); paint(); } }, icon('trash', 16)));
+        h('button.spk-ib', { type: 'button', title: '고치기', 'aria-label': '고치기', onclick: () => editText('기억 고치기', [['', t]], ([v]) => { const a = lines(), j = spot(t, i); if (j < 0) { api.toast('그사이 기억이 바뀌어서 고치지 못했어요', 'err'); draw(); return; } a[j] = v; c.sum = a.filter(s => s.trim()).join('\n'); draw(); }) }, icon('pencil-simple', 16)),
+        h('button.spk-ib', { type: 'button', title: '지우기', 'aria-label': '지우기', onclick: async () => { if (!(await api.confirm('이 기억을 지울까요?', '지우기', true))) return; const a = lines(), j = spot(t, i); if (j >= 0) a.splice(j, 1); c.sum = a.join('\n'); save(); draw(); paint(); } }, icon('trash', 16)));
       box.replaceChildren(h('small.spk-dim', `${n.toLocaleString()} / ${MEM_MAX.toLocaleString()}자 (약 ${Math.round(n / 4).toLocaleString()}토큰) · 넘치면 오래된 것부터 압축해요`),
         L.length ? h('div.spk-meml', ...L.map(row)) : h('small.spk-dim', '아직 기억이 없어요. 대화가 쌓이면 요약해 둬요'),
-        h('button.spk-btn', { type: 'button', disabled: busyM || !un || memBusy, onclick: async () => { busyM = true; draw(); try { await digest(id, p.name, c, true, nt ? myNick() : ''); } finally { busyM = false; if (box.isConnected) draw(); paint(); } } }, icon(busyM ? 'arrow-clockwise' : 'sparkle', 14), busyM ? '요약하는 중…' : `지금 요약하기 (안 된 메시지 ${un}개)`)); };
+        h('button.spk-btn', { type: 'button', disabled: busyM || !un || memBusy, onclick: async () => { busyM = true; draw(); try { let at; do { at = D.memAt[id] || 0; await digest(id, p.name, c, true, nt ? myNick() : ''); if (box.isConnected) draw(); } while (box.isConnected && (D.memAt[id] || 0) > at && memNew(id, c).some(m => m.from !== 'sys')); } finally { busyM = false; if (box.isConnected) draw(); paint(); } } }, icon(busyM ? 'arrow-clockwise' : 'sparkle', 14), busyM ? '요약하는 중…' : `지금 요약하기 (안 된 메시지 ${un}개)`)); };
     draw(); api.modal({ title: `${p.name}님과의 기억`, wide: true, body: box, actions: [{ label: '닫기', cls: 'primary' }] }); };
   const dateView = (id, pastId) => {
     const p = D.ppl[id], d = D.dates[id], x = pastId ? d?.past.find(v => v.id === pastId) : d?.cur; if (!p || !x) return empty('map-pin', '데이트가 없어요');
