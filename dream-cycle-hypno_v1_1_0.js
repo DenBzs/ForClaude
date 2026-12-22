@@ -1,8 +1,9 @@
 // 주기 · 최면 — 드림랜드 확장 (Z 혼자 쓰는 판)
 // 깡폰(GGang910/kkang_phone)의 주기 앱 · 최면 앱을 드림랜드 대화방용으로 옮김. 대화방 서랍에 「주기」 · 「최면」 칸이 따로 나온다.
 // 기록은 대화방마다 확장 저장소에 남는다 (앱 데이터 · 드림 월드는 건드리지 않는다). 날짜는 그 방의 이야기 시계, 없으면 오늘.
+// 주기는 방마다 스토리 · 실제 모드를 고른다. 실제 기록은 한 벌을 모든 방이 같이 보고 날짜는 늘 현실 날짜다.
 export const manifest = {
-  id: 'dream-cycle-hypno', name: '주기 · 최면', version: '1.0.5', author: 'Z',
+  id: 'dream-cycle-hypno', name: '주기 · 최면', version: '1.1.0', author: 'Z',
   description: '대화방 서랍에 주기(생리 · 배란 · 오메가 히트) 칸과 최면 칸을 더한다. 방마다 따로 켜고, 켜 두면 캐릭터가 알고 반응한다.',
 };
 
@@ -11,7 +12,7 @@ export function activate(api) {
   const T = s => document.createTextNode(String(s ?? ''));
   const kids = x => [x].flat(Infinity).filter(n => n != null && n !== false);
 
-  // ───────── 저장: { rooms: { 대화방 id: { c: 주기, y: 최면, b: 분기 물어봄 } } } · 지운 대화방 몫은 정리한다 ─────────
+  // ───────── 저장: { me: 실제 주기 기록, rooms: { 대화방 id: { c: 주기, y: 최면, b: 분기 물어봄, m: 'me' 면 주기 실제 모드, me: 실제 모드의 방 설정 } } } · 지운 대화방 몫은 정리한다 ─────────
   // 불러오기에 실패하면 저장하지 않는다 (빈 데이터로 덮어쓰지 않게)
   let D = { rooms: {} }, saveT = 0, gone = false, loaded = false, broken = false, saveErr = false, bigWarned = false;
   const BIG = 5e6;   // 이만큼 넘으면 한 번 알린다 (저장할 때마다 통째로 쓰므로 커질수록 무거워진다)
@@ -66,11 +67,13 @@ export function activate(api) {
   const dayLbl = (n, t) => { const d = new Date(n * 864e5); return md(n) + ' ' + WD.charAt(d.getUTCDay()) + '요일' + (n === t ? ' · 오늘' : ''); };
   // 그 방의 오늘(일 번호): 이야기 시계가 켜져 있으면 그 시각, 아니면 현실 시각
   const storyOn = chat => { const k = live(chat)?.clock; return !!(k && k.mode === 'story' && typeof k.at === 'number'); };
+  const isMe = chat => D.rooms[chat?.id]?.m === 'me';   // 주기 칸이 실제 모드인 방 (늘 현실 날짜)
   const today = chat => {
     const k = live(chat)?.clock;
-    const ms = storyOn(chat) ? (k.flow === 'real' ? k.at + (Date.now() - (k.setAt || Date.now())) : k.at) : Date.now();
+    const ms = !isMe(chat) && storyOn(chat) ? (k.flow === 'real' ? k.at + (Date.now() - (k.setAt || Date.now())) : k.at) : Date.now();
     const d = new Date(ms); return Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5);
   };
+  const realDay = () => { const d = new Date(); return Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5); };
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   const isDate = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && Number.isFinite(num(s));
   const int = (v, lo, hi, def) => { v = Math.round(Number(v)); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : def; };
@@ -107,29 +110,47 @@ export function activate(api) {
   // ════════════════════════ 주기 ════════════════════════
   // c = { on, starts:[YYYY-MM-DD], ends:{시작일: 끝난 날}, supp:[억제제 날], len, dur, omega, share, who 'all'|'pick', pick:[캐릭터 id], react 'know'|'some'|'lots',
   //       diary:[{ id, d, who 캐릭터 id, k, sub, text }] 최신 먼저 30개, dw 일기 쓸 캐릭터, sex:{날짜: { p 피임함, r 안 함 }} }
-  const cyc = (chat, make) => {
-    const r = room(chat.id, make); if (!r) return null;
-    let c = r.c; if (!c || typeof c !== 'object') { if (!make) return null; c = r.c = {}; }
-    if (fixed.has(c)) return c;
-    // 처음 볼 때 한 번만 고친다 (구버전 · 깨진 값)
-    const obj = v => v && typeof v === 'object' && !Array.isArray(v);
+  const obj = v => v && typeof v === 'object' && !Array.isArray(v);
+  // 처음 볼 때 한 번만 고친다 (구버전 · 깨진 값): 날짜 기록 · 방 설정
+  const fixRec = c => {
     c.starts = [...new Set((Array.isArray(c.starts) ? c.starts : []).filter(isDate))].sort();
     c.ends = Object.fromEntries(Object.entries(obj(c.ends) ? c.ends : {}).filter(([k, v]) => isDate(k) && isDate(v)));
-    c.supp = [...new Set((Array.isArray(c.supp) ? c.supp : []).filter(isDate))];
     c.len = int(c.len, 14, 120, 28);
     c.dur = Math.min(int(c.dur, 1, 14, 5), c.len - 1);
-    c.on = !!c.on; c.omega = !!c.omega; c.share = c.share !== false;
+    c.sex = Object.fromEntries(Object.entries(obj(c.sex) ? c.sex : {}).filter(([k, v]) => isDate(k) && obj(v))
+      .map(([k, v]) => [k, { p: int(v.p, 0, 20, 0), r: int(v.r, 0, 20, 0) }]).filter(([, v]) => v.p || v.r));
+  };
+  const fixSet = c => {
+    c.on = !!c.on;
     if (c.who !== 'pick') c.who = 'all';
     c.pick = (Array.isArray(c.pick) ? c.pick : []).filter(x => typeof x === 'string');
     if (!['know', 'some', 'lots'].includes(c.react)) c.react = 'some';
+  };
+  const cycS = (chat, make) => {
+    const r = room(chat.id, make); if (!r) return null;
+    let c = r.c; if (!c || typeof c !== 'object') { if (!make) return null; c = r.c = {}; }
+    if (fixed.has(c)) return c;
+    fixRec(c); fixSet(c);
+    c.supp = [...new Set((Array.isArray(c.supp) ? c.supp : []).filter(isDate))];
+    c.omega = !!c.omega; c.share = c.share !== false;
     c.diary = (Array.isArray(c.diary) ? c.diary : []).filter(e => obj(e) && isDate(e.d) && typeof e.who === 'string' && typeof e.text === 'string').slice(0, 30)
       .map(e => ({ ...e, id: String(e.id || uid()), k: String(e.k || '📔 일기'), sub: String(e.sub || '') }));
-    c.sex = Object.fromEntries(Object.entries(obj(c.sex) ? c.sex : {}).filter(([k, v]) => isDate(k) && obj(v))
-      .map(([k, v]) => [k, { p: int(v.p, 0, 20, 0), r: int(v.r, 0, 20, 0) }]).filter(([, v]) => v.p || v.r));
     c.log = (Array.isArray(c.log) ? c.log : []).filter(x => Array.isArray(x) && x.length === 3 && typeof x[0] === 'string' && typeof x[1] === 'string').slice(-LOG_MAX);
     fixed.add(c);
     return c;
   };
+  // 실제 기록 한 벌 (모든 방이 같이 본다)
+  const meRec = () => { if (!obj(D.me)) D.me = {}; if (!fixed.has(D.me)) { fixRec(D.me); fixed.add(D.me); } return D.me; };
+  // 실제 모드의 c: 날짜 기록은 D.me, 방 설정(켜기 · 아는 캐릭터)은 그 방의 r.me 로 잇는다. 캐릭터가 알기는 켠 방에서만
+  const cycMe = r => {
+    if (!obj(r.me)) r.me = {};
+    const q = r.me; if (!fixed.has(q)) { fixSet(q); q.share = q.share === true; fixed.add(q); }
+    const c = { me: true, omega: false, supp: [], diary: [] }, link = (k, o) => Object.defineProperty(c, k, { get: () => o()[k], set: v => { o()[k] = v; } });
+    for (const k of ['starts', 'ends', 'len', 'dur', 'sex']) link(k, meRec);
+    for (const k of ['on', 'share', 'who', 'pick', 'react']) link(k, () => q);
+    return c;
+  };
+  const cyc = (chat, make) => isMe(chat) ? cycMe(room(chat.id)) : cycS(chat, make);
   // 날짜 기록 한 칸 읽고 쓰기. 키: s|시작일 · e|시작일(→끝난 날) · u|억제제 날 · x|관계 날(→[피임함, 안 함])
   const getK = (c, k) => {
     const [t, d] = k.split('|');
@@ -144,6 +165,7 @@ export function activate(api) {
   // 바꾸면서 그때 마지막 메시지와 바꾸기 전 값을 적어 둔다 (분기할 때 분기점 뒤 변경을 거꾸로 되돌린다)
   const rec = (c, chat, k, v) => {
     const prev = getK(c, k); if (JSON.stringify(prev) === JSON.stringify(v)) return;
+    if (c.me) return setK(c, k, v);   // 실제 기록은 이야기 분기와 상관없다
     c.log.push([stamp(chat), k, prev]); if (c.log.length > LOG_MAX) c.log.splice(0, c.log.length - LOG_MAX);
     setK(c, k, v);
   };
@@ -243,6 +265,50 @@ export function activate(api) {
   };
 
   // 서랍 칸
+  // 스토리 · 실제 모드 고르기. 켜 둔 방에서 바꾸면 바꾼 쪽도 켜진다. 양쪽 기록은 그대로 남는다
+  const modeSeg = chat => {
+    const me = isMe(chat), go = to => once(() => {
+      if (to === me) return;
+      const on = !!cyc(chat)?.on, r = room(chat.id, true);
+      if (to) r.m = 'me'; else delete r.m;
+      if (on) cyc(chat, true).on = true;
+      changed('c');
+    });
+    return h('div.dch-seg', [[false, '스토리'], [true, '실제']].map(x => h('button' + (x[0] === me ? '.on' : ''), { type: 'button', 'aria-pressed': x[0] === me ? 'true' : 'false', onclick: go(x[0]) }, x[1])));
+  };
+  // 실제 기록을 이 방의 스토리 기록으로 베껴 온다 (한 번 베끼고 이어지지 않는다). 이야기 날짜가 다르면 오늘끼리 맞춰 옮긴다
+  const copyMe = (chat, sex) => {
+    const me = meRec(), c = cycS(chat, true), now = realDay(), mv = today(chat) - now, to = ds => str(num(ds) + mv);
+    const from = me.starts.filter(ds => num(ds) <= now).slice(-12), want = new Set(from.map(to));
+    for (const ds of [...c.starts]) { rec(c, chat, 'e|' + ds, ''); if (!want.has(ds)) rec(c, chat, 's|' + ds, false); }
+    for (const ds of from) { rec(c, chat, 's|' + to(ds), true); if (me.ends[ds]) rec(c, chat, 'e|' + to(ds), to(me.ends[ds])); }
+    c.len = me.len; c.dur = me.dur;
+    if (sex) {
+      const a = num(from[Math.max(0, from.length - 3)]);   // 최근 세 주기만
+      for (const ds of Object.keys(c.sex)) rec(c, chat, 'x|' + ds, null);
+      for (const [ds, x] of Object.entries(me.sex)) { const n = num(ds); if (n >= a && n <= now) rec(c, chat, 'x|' + to(ds), [x.p, x.r]); }
+    }
+    c.on = true; changed('c'); api.toast('실제 기록을 이 방으로 받아왔어요');
+  };
+  const askCopy = chat => {
+    let sex = false, done = false;
+    const c = cycS(chat, true), body = h('div.dch.dch-win');
+    const paint = () => body.replaceChildren(...kids([
+      tip('실제 기록(최근 12번)과 주기 길이 · 기간을 이 방의 스토리 기록으로 복사해요. 실제 기록은 그대로이고, 나중에 적은 건 다시 받아와야 들어와요.'),
+      today(chat) !== realDay() ? tip('이야기 날짜가 현실과 달라서, 오늘이 똑같이 주기 며칠째가 되도록 날짜를 옮겨요.') : null,
+      c.omega ? tip('이 방은 오메가 모드라 생리 기록이 히트로 보여요.') : null,
+      row('💗 관계 기록도', '최근 세 주기만 · 이 방의 관계 기록을 대신해요', sw(sex, () => { sex = !sex; paint(); }, '관계 기록도')),
+      c.starts.length ? tip('이 방에 있던 시작 · 끝 기록은 받아온 것으로 바뀌어요.') : null,
+      tip(c.share ? '받아온 기록은 아는 캐릭터에게 보이고, 대화와 함께 AI로 전송돼요.' : '지금은 캐릭터가 알기가 꺼져 있어서 대화에는 안 들어가요.'),
+    ]));
+    paint(); M?.close();
+    askM?.close(); askM = api.modal({ title: '실제 기록 받아오기', body, onClose: () => { askM = null; }, actions: [
+      { label: '취소' },
+      { label: '받아오기', cls: 'primary', onclick: () => { if (done) return; done = true; copyMe(chat, sex); return true; } },
+    ] });
+  };
+  const copyBtn = chat => meRec().starts.some(ds => num(ds) <= realDay()) ? api.btn('실제 기록 받아오기', { onclick: once(() => askCopy(live(chat))) }) : null;
+
   // 칸을 열면 바로 이번 달 달력 (칸마다 따로 넘겨 보는 달, null 이면 오늘이 든 달)
   const cycPanel = chat => {
     let ym = null;
@@ -254,8 +320,8 @@ export function activate(api) {
     if (!chat?.id) return tip('대화방을 열면 쓸 수 있어요.');
     const bt = busyTip(); if (bt) return bt;
     const c = cyc(chat);
-    if (!c || !c.on) return [tip('이 방에서 생리 · 배란 주기를 기록해요. 켜 두면 고른 캐릭터가 알고 반응해요.'),
-      api.btn('이 방에서 켜기', { ic: 'moon', cls: 'primary', onclick: once(() => { cyc(chat, true).on = true; changed('c'); }) }), takeBtn(chat)];
+    if (!c || !c.on) return [modeSeg(chat), tip(isMe(chat) ? '실제 내 주기를 기록해요. 실제 모드를 켠 모든 방에서 같은 기록이 보여요. 설정에서 켜기 전에는 캐릭터가 몰라요.' : '이 방에서 생리 · 배란 주기를 기록해요. 켜 두면 고른 캐릭터가 알고 반응해요.'),
+      api.btn('이 방에서 켜기', { ic: 'moon', cls: 'primary', onclick: once(() => { cyc(chat, true).on = true; changed('c'); }) }), isMe(chat) ? null : takeBtn(chat)];
     const t = today(chat), o = cycNow(c, t), hr = hero(c, o, t);
     const chips = [];
     if (o) {
@@ -266,16 +332,19 @@ export function activate(api) {
     }
     const kn = seers(c, chat);
     return [
+      modeSeg(chat),
       ltmLine(chat),
-      h('div.dch-date', T(dayLbl(t, -1)), h('small', storyOn(chat) ? '이야기 시계' : '오늘 날짜')),
+      h('div.dch-date', T(dayLbl(t, -1)), h('small', !c.me && storyOn(chat) ? '이야기 시계' : '오늘 날짜')),
       h('div.dch-hero.mini.ph-' + (o ? o.phase : 'none') + (c.omega ? '.om' : ''), h('div', h('small', hr[0]), h('b', hr[1]), h('small', hr[2]))),
       chips.length ? h('div.dch-chips', chips.map(x => h('span.dch-tag.t-' + x[0], x[1]))) : null,
+      !c.me && !o ? copyBtn(chat) : null,
       calGrid(c, t, ym || ymOf(t), n => cycCal(chat, n), k => mv(ym || ymOf(t), k)),
       h('div.dch-acts',
         api.btn('오늘 기록', { ic: 'plus', cls: 'primary', onclick: () => cycCal(chat, t) }),
-        api.btn('일기', { ic: 'feather', onclick: () => cycDiary(chat) }),
+        c.me ? null : api.btn('일기', { ic: 'feather', onclick: () => cycDiary(chat) }),
         api.btn('설정', { ic: 'sliders', onclick: () => cycSet(chat) })),
       !c.share ? tip('캐릭터가 알기가 꺼져 있어요.') : !kn.length ? tip('아는 캐릭터가 없어요. 설정에서 골라요.') : tip('아는 캐릭터: ' + kn.map(nameOf).join(', ')),
+      c.me ? tip('예측은 설정한 주기 길이로 셈한 참고용이에요. 피임이나 진단에는 쓰지 마세요.') : null,
     ];
   };
 
@@ -313,7 +382,7 @@ export function activate(api) {
     return h('div.dch-cal',
       h('div.dch-mon', api.iconBtn('left', '지난달', () => mv(-1)), away ? h('button.dch-ym', { type: 'button', onclick: () => mv(0) }, h('b', y + '년 ' + (m + 1) + '월'), h('small', '이번 달로')) : h('b', y + '년 ' + (m + 1) + '월'), api.iconBtn('right', '다음 달', () => mv(1))),
       h('div.dch-grid' + (c.omega ? '.om' : ''), cells),
-      h('div.dch-leg' + (c.omega ? '.om' : ''), (c.omega ? [['p', '히트'], ['m', '히트 전조']] : [['p', '생리'], ['f', '가임기'], ['o', '배란일'], ['m', 'PMS']]).concat([['x', '예측'], ['d', '일기'], ['h', '관계']]).map(x => h('span.l-' + x[0], x[1]))));
+      h('div.dch-leg' + (c.omega ? '.om' : ''), (c.omega ? [['p', '히트'], ['m', '히트 전조']] : [['p', '생리'], ['f', '가임기'], ['o', '배란일'], ['m', 'PMS']]).concat([['x', '예측'], ...(c.me ? [] : [['d', '일기']]), ['h', '관계']]).map(x => h('span.l-' + x[0], x[1]))));
   };
   const dayView = chat => {
     const c = cyc(chat, true), l = L(c), t = today(chat), n = calDay, ds = str(n), R = recOf(c, n), out = [];
@@ -322,7 +391,7 @@ export function activate(api) {
     if (n > t) {
       const isS = c.starts.includes(ds), eK = Object.keys(c.ends).find(k => c.ends[k] === ds), sp = c.supp.includes(ds), sx = c.sex[ds], hx = sx && (sx.p || sx.r);
       if (!isS && !eK && !sp && !hx) out.push(tip('아직 안 온 날이라 기록은 못 해요.'));
-      else out.push(tip('이야기 날짜보다 뒤라 새로 적지는 못하고, 이미 적힌 기록만 지울 수 있어요.'), h('div.dch-bigs',
+      else out.push(tip((c.me ? '오늘보다' : '이야기 날짜보다') + ' 뒤라 새로 적지는 못하고, 이미 적힌 기록만 지울 수 있어요.'), h('div.dch-bigs',
         isS ? h('button.dch-big.on', { type: 'button', onclick: () => cycStart(chat, ds) }, '✓ ' + l.btn + ' 시작 기록 지우기') : null,
         eK ? h('button.dch-big.end.on', { type: 'button', onclick: once(() => { rec(c, chat, 'e|' + eK, ''); changed('c'); }) }, '✓ ' + l.btn + ' 끝 기록 지우기') : null,
         sp ? h('button.dch-big.supp.on', { type: 'button', onclick: () => cycSupp(chat, ds) }, '✓ 억제제 기록 지우기') : null,
@@ -340,6 +409,7 @@ export function activate(api) {
         row('피임함', '', step(sx.p || 0, '번', d => cycSex(chat, ds, 'p', d))),
         row('피임 안 함', '', step(sx.r || 0, '번', d => cycSex(chat, ds, 'r', d))));
     }
+    if (c.me) return out;
     const ents = c.diary.filter(e => e.d === ds);
     out.push(h('div.dch-sub', '📔 이날 일기'));
     out.push(ents.length ? ents.map(e => diaryEnt(chat, e, false)) : tip('이날 일기가 없어요.'));
@@ -366,7 +436,7 @@ export function activate(api) {
     const c = cyc(chat, true), x = getK(c, 'x|' + ds) || [0, 0], i = k === 'p' ? 0 : 1;
     x[i] = Math.max(0, Math.min(20, x[i] + d));
     rec(c, chat, 'x|' + ds, x[0] || x[1] ? x : null);
-    const ks = Object.keys(c.sex).sort(); while (ks.length > 200) delete c.sex[ks.shift()];
+    if (!c.me) { const ks = Object.keys(c.sex).sort(); while (ks.length > 200) delete c.sex[ks.shift()]; }
     changed('c');
   };
 
@@ -378,9 +448,9 @@ export function activate(api) {
       h('div.dch-card',
         row(c.omega ? '히트 주기' : '주기 길이', '', step(c.len, '일', d => { c.len = Math.max(14, Math.min(120, c.len + d)); set(() => { })(); })),
         row(l.btn + ' 기간', '기본값 · 날짜에서 끝난 날을 고르면 그 기록만 바뀌어요', step(c.dur, '일', d => { c.dur = Math.max(1, Math.min(14, c.dur + d)); set(() => { })(); })),
-        row('🌸 오메가 모드', '생리 대신 히트 · 억제제', sw(c.omega, set(() => { c.omega = !c.omega; }), '오메가 모드'))),
+        c.me ? null : row('🌸 오메가 모드', '생리 대신 히트 · 억제제', sw(c.omega, set(() => { c.omega = !c.omega; }), '오메가 모드'))),
       h('div.dch-card',
-        row('👀 캐릭터가 알기', '고른 캐릭터가 지금 상태를 알고 대화에 반영해요', sw(c.share, set(() => { c.share = !c.share; }), '캐릭터가 알기')),
+        row('👀 캐릭터가 알기', c.me ? '켜면 실제 주기 상태와 관계 기록이 대화와 함께 AI로 전송돼요' : '고른 캐릭터가 지금 상태를 알고 대화에 반영해요', sw(c.share, set(() => { c.share = !c.share; }), '캐릭터가 알기')),
         c.share ? [
           h('div.dch-sub', '아는 캐릭터'),
           ids.length ? h('div.dch-chips', chip('모두', all, set(() => { if (all) { c.who = 'pick'; c.pick = []; } else c.who = 'all'; })),
@@ -391,11 +461,12 @@ export function activate(api) {
           h('div.dch-sub', '반응 · 말투와 태도는 캐릭터 성격대로'),
           h('div.dch-chips', [['know', '🤫 알고만'], ['some', '💬 가끔 반응'], ['lots', '🔥 자주 반응']].map(x => chip(x[1], c.react === x[0], set(() => { c.react = x[0]; })))),
         ] : null),
+      c.me ? null : copyBtn(chat),
       h('div.dch-acts',
         api.btn('이 방에서 끄기', { onclick: once(() => { c.on = false; changed('c'); M?.close(); api.toast('주기를 껐어요 · 기록은 남아 있어요'); }) }),
         api.btn('기록 지우기', { cls: 'danger', onclick: async () => {
-          if (!await api.confirm('이 방의 주기 기록과 일기를 모두 지울까요?', '지우기', true)) return;
-          const r = room(chat.id); if (r) delete r.c; changed('c'); M?.close();
+          if (!await api.confirm(c.me ? '실제 주기 기록을 모두 지울까요? 실제 모드를 쓰는 모든 방에서 사라져요.' : '이 방의 주기 기록과 일기를 모두 지울까요?', '지우기', true)) return;
+          const r = room(chat.id); if (c.me) delete D.me; else if (r) delete r.c; changed('c'); M?.close();
         } })),
     ];
   });
@@ -661,7 +732,7 @@ export function activate(api) {
   const takeable = chat => {
     const pid = live(chat)?.parent?.id; if (!pid || pid === chat.id) return null;
     const p = chats().find(x => x.id === pid), r = room(chat.id); if (!p) return null;
-    const parts = [['c', cyc({ id: pid })], ['y', hyp({ id: pid })]].filter(([k, v]) => v && !(r && r[k])).map(([k]) => k);
+    const parts = [['c', cycS({ id: pid })], ['y', hyp({ id: pid })]].filter(([k, v]) => v && !(r && r[k])).map(([k]) => k);
     return parts.length ? { p, parts } : null;
   };
   const roomName = c => c?.name || (c?.charIds || []).map(nameOf).join(', ') || '원래 방';
@@ -671,7 +742,7 @@ export function activate(api) {
     if (cut && !ms) { api.toast('이 방을 연 채로 골라 주세요', 'err'); return false; }
     const S = new Set(['', ...(ms || []).map(m => String(m?.id || ''))]), r = room(chat.id, true), got = [];
     if (parts.includes('c') && !r.c) {
-      const c = dup(cyc({ id: p.id }));
+      const c = dup(cycS({ id: p.id }));
       if (cut) {
         for (let i = c.log.length - 1; i >= 0; i--) if (!S.has(c.log[i][0])) { setK(c, c.log[i][1], c.log[i][2]); c.log.splice(i, 1); }
         c.diary = c.diary.filter(e => !e.m || S.has(e.m));
