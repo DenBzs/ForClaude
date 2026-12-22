@@ -3,7 +3,7 @@
 // 기록은 대화방마다 확장 저장소에 남는다 (앱 데이터 · 드림 월드는 건드리지 않는다). 날짜는 그 방의 이야기 시계, 없으면 오늘.
 // 주기는 방마다 스토리 · 실제 모드를 고른다. 실제 기록은 한 벌을 모든 방이 같이 보고 날짜는 늘 현실 날짜다.
 export const manifest = {
-  id: 'dream-cycle-hypno', name: '주기 · 최면', version: '1.1.0', author: 'Z',
+  id: 'dream-cycle-hypno', name: '주기 · 최면', version: '1.2.0', author: 'Z',
   description: '대화방 서랍에 주기(생리 · 배란 · 오메가 히트) 칸과 최면 칸을 더한다. 방마다 따로 켜고, 켜 두면 캐릭터가 알고 반응한다.',
 };
 
@@ -140,13 +140,26 @@ export function activate(api) {
     return c;
   };
   // 실제 기록 한 벌 (모든 방이 같이 본다)
-  const meRec = () => { if (!obj(D.me)) D.me = {}; if (!fixed.has(D.me)) { fixRec(D.me); fixed.add(D.me); } return D.me; };
+  const meRec = () => { if (!obj(D.me)) D.me = {}; if (!fixed.has(D.me)) { fixRec(D.me);
+    D.me.auto = typeof D.me.auto === 'boolean' ? D.me.auto : D.me.len === 28;   // 평균으로 셈하기 (길이를 손으로 바꿔 둔 사람은 그대로)
+    D.me.exps = Object.fromEntries(Object.entries(obj(D.me.exps) ? D.me.exps : {}).filter(([k, v]) => isDate(k) && isDate(v)));   // { 시작일: 직접 정한 다음 예상일 }
+    fixed.add(D.me); } return D.me; };
+  // 실제 기록의 평균 주기: i 번째 시작까지 최근 여섯 번. 15~60일을 벗어난 간격은 빠뜨린 기록으로 보고 뺀다
+  const avgAt = (me, i) => {
+    const g = []; for (; i > 0 && g.length < 6; i--) { const d = num(me.starts[i]) - num(me.starts[i - 1]); if (d >= 15 && d <= 60) g.push(d); }
+    if (!g.length) return null;
+    const m = g.reduce((a, b) => a + b, 0) / g.length, sd = Math.sqrt(g.reduce((a, b) => a + (b - m) ** 2, 0) / g.length);
+    return { len: Math.max(me.dur + 1, Math.round(m)), n: g.length, pm: g.length > 1 ? Math.max(1, Math.min(7, Math.round(sd))) : 0 };
+  };
+  const meAvg = me => me.auto ? avgAt(me, me.starts.length - 1) : null;
+  const meLen = me => meAvg(me)?.len ?? me.len;
   // 실제 모드의 c: 날짜 기록은 D.me, 방 설정(켜기 · 아는 캐릭터)은 그 방의 r.me 로 잇는다. 캐릭터가 알기는 켠 방에서만
   const cycMe = r => {
     if (!obj(r.me)) r.me = {};
     const q = r.me; if (!fixed.has(q)) { fixSet(q); q.share = q.share === true; fixed.add(q); }
     const c = { me: true, omega: false, supp: [], diary: [] }, link = (k, o) => Object.defineProperty(c, k, { get: () => o()[k], set: v => { o()[k] = v; } });
-    for (const k of ['starts', 'ends', 'len', 'dur', 'sex']) link(k, meRec);
+    for (const k of ['starts', 'ends', 'dur', 'sex', 'auto', 'exps']) link(k, meRec);
+    Object.defineProperty(c, 'len', { get: () => meLen(meRec()), set: v => { const me = meRec(); me.len = v; me.auto = false; } });
     for (const k of ['on', 'share', 'who', 'pick', 'react']) link(k, () => q);
     return c;
   };
@@ -165,6 +178,7 @@ export function activate(api) {
   // 바꾸면서 그때 마지막 메시지와 바꾸기 전 값을 적어 둔다 (분기할 때 분기점 뒤 변경을 거꾸로 되돌린다)
   const rec = (c, chat, k, v) => {
     const prev = getK(c, k); if (JSON.stringify(prev) === JSON.stringify(v)) return;
+    if (c.me && k[0] === 's' && !v) delete c.exps[k.slice(2)];
     if (c.me) return setK(c, k, v);   // 실제 기록은 이야기 분기와 상관없다
     c.log.push([stamp(chat), k, prev]); if (c.log.length > LOG_MAX) c.log.splice(0, c.log.length - LOG_MAX);
     setK(c, k, v);
@@ -172,14 +186,16 @@ export function activate(api) {
   const LOG_MAX = 400, fixed = new WeakSet();
   const LBL = { n: { period: '생리', pms: 'PMS', btn: '생리', ic: '🩸', next: '다음 생리' }, o: { period: '히트', pms: '히트 전조', btn: '히트', ic: '🔥', next: '다음 히트' } };
   const L = c => LBL[c.omega ? 'o' : 'n'];
-  const ovDay = c => Math.max(c.dur + 1, c.len - 14);
-  const phase = (c, cd, dur) => {
+  const ovDay = (c, len = c.len) => Math.max(c.dur + 1, len - 14);
+  // S 에 시작한 주기의 길이: 마지막 주기는 직접 정한 예상일이 있으면 그날까지
+  const lenOf = (c, S) => { const ds = str(S), e = c.me && c.starts[c.starts.length - 1] === ds && c.exps[ds]; return e ? Math.max(c.dur + 1, int(num(e) - S, 14, 120, c.len)) : c.len; };
+  const phase = (c, cd, dur, len = c.len) => {
     if (cd <= (dur || c.dur)) return 'period';
-    if (c.omega) return cd > c.len - 3 ? 'pms' : 'normal';
-    const ov = ovDay(c);
+    if (c.omega) return cd > len - 3 ? 'pms' : 'normal';
+    const ov = ovDay(c, len);
     if (cd === ov) return 'ovul';
     if (cd >= ov - 5 && cd <= ov + 1) return 'fertile';
-    if (cd > c.len - 5) return 'pms';
+    if (cd > len - 5) return 'pms';
     return 'normal';
   };
   const startNums = c => c.starts.map(num).sort((a, b) => a - b);
@@ -191,28 +207,33 @@ export function activate(api) {
     let S = null, later = false;
     for (const s of startNums(c)) { if (s <= n) S = s; else later = true; }
     if (S === null) return null;
-    const k = Math.floor((n - S) / c.len), cd = n - (S + k * c.len) + 1;
+    const l1 = lenOf(c, S), d = n - S - l1, k = d < 0 ? 0 : 1 + Math.floor(d / c.len), cd = k ? d % c.len + 1 : n - S + 1;
     if (k >= 1 && (later || (t != null && n <= t))) return null;
     const e = c.ends[str(S)], done = e ? Math.max(S, num(e)) : S;
-    return { cd, pred: k >= 1 || (t != null && n > t && n > done), phase: phase(c, cd, k === 0 ? durOf(c, S) : 0) };
+    return { cd, pred: k >= 1 || (t != null && n > t && n > done), phase: phase(c, cd, k === 0 ? durOf(c, S) : 0, k ? c.len : l1) };
   };
   const cycNow = (c, t) => {
     const S = recOf(c, t); if (S === null) return null;
-    const cd = t - S + 1, due = S + c.len, dur = durOf(c, S);
+    const cd = t - S + 1, len = lenOf(c, S), due = S + len, dur = durOf(c, S);
     const o = { cd, dur, toNext: due - t, supp: c.omega && c.supp.includes(str(t)) };
     if (t > due) { o.phase = 'late'; o.late = t - due; }
     else if (t === due) o.phase = 'due';
-    else { o.phase = phase(c, cd, dur); o.toOv = ovDay(c) - cd; }
+    else { o.phase = phase(c, cd, dur, len); o.toOv = ovDay(c, len) - cd; }
     return o;
   };
   const phaseName = (c, p, cd) => p === 'period' ? L(c).period + ' ' + cd + '일째' : p === 'ovul' ? '배란일' : p === 'fertile' ? '가임기' : p === 'pms' ? L(c).pms : '주기 ' + cd + '일째';
+  // 실제 모드의 예상일 글: 직접 정했으면 그날, 평균이면 들쭉날쭉한 만큼 앞뒤로
+  const nextLbl = (c, n) => {
+    if (c.exps[c.starts[c.starts.length - 1]]) return md(n) + ' (직접 정함)';
+    const pm = meAvg(meRec())?.pm; return pm ? md(n - pm) + '~' + md(n + pm) + '쯤' : md(n) + '쯤';
+  };
   // 카드: [작은 줄, 큰 글, 아랫줄]
   const hero = (c, o, t) => {
     const l = L(c);
     if (!o) return ['주기', '기록 없음', '아래 달력에서 ' + l.btn + ' 시작한 날을 눌러요'];
     if (o.phase === 'late') return [l.btn + ' 예정일 지남', '+' + o.late + '일', '예정일 ' + md(t - o.late)];
     if (o.phase === 'due') return [l.btn + ' 예정일', 'D-day', '시작했으면 달력에 적어요'];
-    return [phaseName(c, o.phase, o.cd), 'D-' + o.toNext, l.next + ' ' + md(t + o.toNext)];
+    return [phaseName(c, o.phase, o.cd), 'D-' + o.toNext, l.next + ' ' + (c.me ? nextLbl(c, t + o.toNext) : md(t + o.toNext))];
   };
   const dayStatus = (c, n, t) => {
     if (n === t) { const o = cycNow(c, t); return o ? (o.phase === 'late' ? l2(c, o) : o.phase === 'due' ? L(c).btn + ' 예정일' : phaseName(c, o.phase, o.cd)) : '기록 없음'; }
@@ -279,12 +300,12 @@ export function activate(api) {
   // 실제 기록을 이 방의 스토리 기록으로 베껴 온다 (한 번 베끼고 이어지지 않는다). 이야기 날짜가 다르면 오늘끼리 맞춰 옮긴다
   const copyMe = (chat, sex) => {
     const me = meRec(), c = cycS(chat, true), now = realDay(), mv = today(chat) - now, to = ds => str(num(ds) + mv);
-    const from = me.starts.filter(ds => num(ds) <= now).slice(-12), want = new Set(from.map(to));
+    const from = me.starts.filter(ds => num(ds) <= now).slice(-3), want = new Set(from.map(to));
     for (const ds of [...c.starts]) { rec(c, chat, 'e|' + ds, ''); if (!want.has(ds)) rec(c, chat, 's|' + ds, false); }
     for (const ds of from) { rec(c, chat, 's|' + to(ds), true); if (me.ends[ds]) rec(c, chat, 'e|' + to(ds), to(me.ends[ds])); }
-    c.len = me.len; c.dur = me.dur;
+    c.dur = me.dur; c.len = from.length ? lenOf({ me: true, starts: me.starts, exps: me.exps, dur: me.dur, len: meLen(me) }, num(from[from.length - 1])) : meLen(me);
     if (sex) {
-      const a = num(from[Math.max(0, from.length - 3)]);   // 최근 세 주기만
+      const a = from.length ? num(from[0]) : now;   // 받아온 주기만
       for (const ds of Object.keys(c.sex)) rec(c, chat, 'x|' + ds, null);
       for (const [ds, x] of Object.entries(me.sex)) { const n = num(ds); if (n >= a && n <= now) rec(c, chat, 'x|' + to(ds), [x.p, x.r]); }
     }
@@ -294,10 +315,10 @@ export function activate(api) {
     let sex = false, done = false;
     const c = cycS(chat, true), body = h('div.dch.dch-win');
     const paint = () => body.replaceChildren(...kids([
-      tip('실제 기록(최근 12번)과 주기 길이 · 기간을 이 방의 스토리 기록으로 복사해요. 실제 기록은 그대로이고, 나중에 적은 건 다시 받아와야 들어와요.'),
+      tip('실제 기록(최근 3번)과 주기 길이 · 기간을 이 방의 스토리 기록으로 복사해요. 실제 기록은 그대로이고, 나중에 적은 건 다시 받아와야 들어와요.'),
       today(chat) !== realDay() ? tip('이야기 날짜가 현실과 달라서, 오늘이 똑같이 주기 며칠째가 되도록 날짜를 옮겨요.') : null,
       c.omega ? tip('이 방은 오메가 모드라 생리 기록이 히트로 보여요.') : null,
-      row('💗 관계 기록도', '최근 세 주기만 · 이 방의 관계 기록을 대신해요', sw(sex, () => { sex = !sex; paint(); }, '관계 기록도')),
+      row('💗 관계 기록도', '받아온 주기만 · 이 방의 관계 기록을 대신해요', sw(sex, () => { sex = !sex; paint(); }, '관계 기록도')),
       c.starts.length ? tip('이 방에 있던 시작 · 끝 기록은 받아온 것으로 바뀌어요.') : null,
       tip(c.share ? '받아온 기록은 아는 캐릭터에게 보이고, 대화와 함께 AI로 전송돼요.' : '지금은 캐릭터가 알기가 꺼져 있어서 대화에는 안 들어가요.'),
     ]));
@@ -326,7 +347,7 @@ export function activate(api) {
     const chips = [];
     if (o) {
       if (!c.omega && o.toOv !== undefined) chips.push(['f', o.toOv > 0 ? '배란 ' + o.toOv + '일 뒤' : o.toOv === 0 ? '오늘 배란일' : '배란 후 ' + (-o.toOv) + '일']);
-      chips.push(['g', o.phase === 'period' ? '기간 ' + o.dur + '일' : '주기 ' + c.len + '일']);
+      chips.push(['g', o.phase === 'period' ? '기간 ' + o.dur + '일' : (c.me && meAvg(meRec()) ? '평균 ' : '주기 ') + c.len + '일']);
       const sx = sexSum(c, recOf(c, t), t); if (sx.n) chips.push(['s', '💗 이번 주기 ' + sx.n + '번' + (sx.r ? ' · 피임 X ' + sx.r : '')]);
       if (o.supp) chips.push(['o', '💊 오늘 억제제']);
     }
@@ -341,10 +362,10 @@ export function activate(api) {
       calGrid(c, t, ym || ymOf(t), n => cycCal(chat, n), k => mv(ym || ymOf(t), k)),
       h('div.dch-acts',
         api.btn('오늘 기록', { ic: 'plus', cls: 'primary', onclick: () => cycCal(chat, t) }),
-        c.me ? null : api.btn('일기', { ic: 'feather', onclick: () => cycDiary(chat) }),
+        c.me ? api.btn('주기 기록', { ic: 'edit', onclick: () => cycHist(chat) }) : api.btn('일기', { ic: 'feather', onclick: () => cycDiary(chat) }),
         api.btn('설정', { ic: 'sliders', onclick: () => cycSet(chat) })),
       !c.share ? tip('캐릭터가 알기가 꺼져 있어요.') : !kn.length ? tip('아는 캐릭터가 없어요. 설정에서 골라요.') : tip('아는 캐릭터: ' + kn.map(nameOf).join(', ')),
-      c.me ? tip('예측은 설정한 주기 길이로 셈한 참고용이에요. 피임이나 진단에는 쓰지 마세요.') : null,
+      c.me ? tip('예측은 적어 둔 날짜로 셈한 참고용이에요. 피임이나 진단에는 쓰지 마세요.') : null,
     ];
   };
 
@@ -440,12 +461,68 @@ export function activate(api) {
     changed('c');
   };
 
+  // 실제 모드의 주기 기록 창: 다음 예상일 · 실제로 생리한 날짜 넣고 고치기 · 지난 기록
+  const cycHist = chat => {
+    let f = { s: '', e: '', old: '' };
+    const date = (label, v, on, max) => h('label.dch-df', h('small', label), h('input', { type: 'date', value: v || '', 'aria-label': label, ...(max ? { max } : {}), onchange: ev => on(ev.target.value) }));
+    const bad = m => { api.toast(m, 'err'); };
+    openWin('c', chat, '주기 기록', () => {
+      const c = cyc(chat, true), me = meRec(), t = today(chat), last = c.starts[c.starts.length - 1], av = meAvg(me), out = [];
+      const endN = ds => num(c.ends[ds] || ds);
+      const setExp = v => {
+        const d = isDate(v) ? num(v) - num(last) : NaN;
+        if (!(d >= 14 && d <= 120)) { bad('마지막 시작일에서 14~120일 뒤로 골라 주세요'); M?.paint(); return; }
+        c.exps[last] = str(num(v)); changed('c');
+      };
+      const add = once(() => {
+        if (!isDate(f.s)) return bad('시작한 날을 골라 주세요');
+        const a = num(f.s), b = f.e ? num(f.e) : a;
+        if (f.e && !isDate(f.e)) return bad('끝난 날을 다시 골라 주세요');
+        if (a > t || b > t) return bad('아직 안 온 날은 적을 수 없어요');
+        if (b < a || b - a > 13) return bad('끝난 날은 시작한 날부터 14일 안이어야 해요');
+        if (c.starts.some(x => x !== f.old && num(x) <= b && endN(x) >= a)) return bad('이미 적힌 기록과 날짜가 겹쳐요');
+        if (f.old && f.old !== f.s) { rec(c, chat, 'e|' + f.old, ''); rec(c, chat, 's|' + f.old, false); }
+        rec(c, chat, 's|' + f.s, true); rec(c, chat, 'e|' + f.s, f.e || '');
+        api.toast(f.old ? '기록을 고쳤어요' : '기록을 넣었어요'); f = { s: '', e: '', old: '' }; changed('c');
+      });
+      if (last) {
+        const n = num(last) + lenOf(c, num(last)), man = c.exps[last];
+        out.push(h('div.dch-card', h('div.dch-sub', '다음 생리 예상'), h('b.dch-big1', nextLbl(c, n)),
+          h('small.dch-dim', man ? '직접 정한 날짜로 달력을 셈해요' : av ? '최근 ' + av.n + '번 평균 ' + av.len + '일로 셈했어요' : '주기 ' + c.len + '일로 셈했어요'),
+          h('div.dch-dates', date('예상일 바꾸기', str(n), setExp), man ? api.btn('자동으로', { onclick: () => { delete c.exps[last]; changed('c'); } }) : null)));
+      }
+      out.push(h('div.dch-card', h('div.dch-sub', f.old ? '기록 고치기' : '실제로 생리한 날 넣기'),
+        h('div.dch-dates', date('시작한 날', f.s, v => { f.s = v; }, str(t)), date('끝난 날 (몰라도 돼요)', f.e, v => { f.e = v; }, str(t))),
+        h('div.dch-acts', api.btn(f.old ? '고치기' : '넣기', { cls: 'primary', onclick: add }), f.old ? api.btn('취소', { onclick: () => { f = { s: '', e: '', old: '' }; M?.paint(); } }) : null)));
+      out.push(h('div.dch-sub', '지난 기록'));
+      if (!last) out.push(tip('아직 기록이 없어요. 기억나는 지난 날짜부터 넣으면 평균을 낼 수 있어요.'));
+      const sd = ds => ds.slice(2).replace(/-/g, '.');
+      for (let i = c.starts.length - 1; i >= 0 && i >= c.starts.length - 24; i--) {
+        const ds = c.starts[i], e = c.ends[ds], base = c.starts[i - 1], gap = base ? num(ds) - num(base) : 0;
+        let sub = '첫 기록';
+        if (base) {
+          const x = c.exps[base] ? num(c.exps[base]) : num(base) + ((me.auto && avgAt(me, i - 1)?.len) || me.len), d = num(ds) - x;
+          sub = '주기 ' + gap + '일 · ' + (gap >= 15 && gap <= 60 || c.exps[base] ? '예상 ' + md(x) + ' → ' + (d ? Math.abs(d) + '일 ' + (d > 0 ? '늦음' : '빠름') : '맞음') : '평균에서 뺐어요');
+        }
+        out.push(h('div.dch-hr', h('div.dch-rt', h('b', sd(ds) + (e ? ' ~ ' + sd(e) + ' · ' + (num(e) - num(ds) + 1) + '일' : ' 시작')), h('small', sub)),
+          api.iconBtn('edit', '고치기', () => { f = { s: ds, e: e || '', old: ds }; M?.paint(); M?.body.querySelector('.dch-df input')?.scrollIntoView?.({ block: 'center' }); }),
+          api.iconBtn('trash', '지우기', async () => {
+            if (!await api.confirm(sd(ds) + ' 기록을 지울까요?', '지우기', true)) return;
+            rec(c, chat, 'e|' + ds, ''); rec(c, chat, 's|' + ds, false); if (f.old === ds) f = { s: '', e: '', old: '' }; changed('c');
+          })));
+      }
+      return out;
+    });
+  };
+
   // 설정 창
   const cycSet = chat => openWin('c', chat, '주기 설정', () => {
     chat = live(chat); const c = cyc(chat, true), l = L(c), ids = roomChars(chat), all = c.who === 'all';
     const set = fn => () => { fn(); if (c.dur >= c.len) c.dur = c.len - 1; changed('c'); };
     return [
       h('div.dch-card',
+        c.me ? row('평균으로 셈하기', meAvg(meRec()) ? '최근 ' + meAvg(meRec()).n + '번의 평균이에요. 아래 숫자를 바꾸면 꺼져요' : c.auto ? '시작일이 두 번 쌓이면 평균을 내요' : '직접 정한 숫자를 쓰고 있어요',
+          sw(c.auto, set(() => { const n = c.len; if (c.auto) c.len = n; else c.auto = true; }), '평균으로 셈하기')) : null,
         row(c.omega ? '히트 주기' : '주기 길이', '', step(c.len, '일', d => { c.len = Math.max(14, Math.min(120, c.len + d)); set(() => { })(); })),
         row(l.btn + ' 기간', '기본값 · 날짜에서 끝난 날을 고르면 그 기록만 바뀌어요', step(c.dur, '일', d => { c.dur = Math.max(1, Math.min(14, c.dur + d)); set(() => { })(); })),
         c.me ? null : row('🌸 오메가 모드', '생리 대신 히트 · 억제제', sw(c.omega, set(() => { c.omega = !c.omega; }), '오메가 모드'))),
@@ -832,6 +909,9 @@ export function activate(api) {
 .dch-hero { --ph: var(--dim); border-radius: 14px; padding: 12px 14px; background: color-mix(in srgb, var(--ph) 16%, var(--surface)); border-left: 4px solid var(--ph); }
 .dch-hero > div { display: flex; flex-direction: column; gap: 2px; } .dch-hero b { font-size: 26px; line-height: 1.15; } .dch-hero small { color: var(--dim); font-size: 12.5px; } .dch-hero small:first-child { color: var(--text); font-weight: 600; }
 .dch-hero.mini { padding: 8px 12px; } .dch-hero.mini > div { flex-direction: row; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; } .dch-hero.mini b { font-size: 20px; }
+.dch-dates { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; } .dch-df { flex: 1 1 130px; min-width: 0; display: flex; flex-direction: column; gap: 4px; } .dch-df small { color: var(--dim); font-size: 12px; }
+.dch-df input { width: 100%; box-sizing: border-box; min-height: 44px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; font-size: 16px; }
+.dch-big1 { font-size: 20px; } .dch-hr { display: flex; align-items: center; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .dch-cal { display: flex; flex-direction: column; gap: 8px; } .dch-mon { min-height: 40px; }
 .dch-ym { display: inline-flex; gap: 8px; min-height: 40px; padding: 0 8px; border: 0; background: none; color: var(--text); font: inherit; cursor: pointer; align-items: center; } .dch-ym small { color: var(--accent); font-size: 12px; font-weight: 600; }
 .dch-hero.ph-period { --ph: #e2557f; } .dch-hero.ph-period.om { --ph: #e0703a; } .dch-hero.ph-ovul, .dch-hero.ph-fertile { --ph: #3aa98a; } .dch-hero.ph-pms { --ph: #9a7be0; } .dch-hero.ph-late, .dch-hero.ph-due { --ph: #d39a1f; }
