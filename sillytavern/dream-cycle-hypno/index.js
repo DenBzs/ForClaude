@@ -36,8 +36,8 @@ const popup = ({ title, body, onClose, actions = [] }) => {
     const close = () => p.complete(POPUP_RESULT.CANCELLED);
     const box = h('div.dch-st', h('h3', { tabindex: '-1', autofocus: true }, title), body, actions.length ? h('div.dch-st-foot', actions.map(a =>
         h('button.btn' + (a.cls ? '.' + a.cls : ''), { type: 'button', onclick: () => { if (a.onclick?.() !== false) close(); } }, a.label))) : null);
-    p = new Popup(box, POPUP_TYPE.DISPLAY, '', { allowVerticalScrolling: true, onClose: () => onClose?.() });
-    p.show();
+    p = new Popup(box, POPUP_TYPE.DISPLAY, '', { allowVerticalScrolling: true, onClose: () => { open--; onClose?.(); if (!open && saveT) saveChatSoon(); } });
+    open++; p.show();
     return { close };
 };
 
@@ -65,16 +65,26 @@ const charView = c => {
 // ───────── 기록 ─────────
 // D 는 core 가 붙들고 쓰는 객체. 지금 채팅 몫만 담고, 채팅이 바뀌면 rooms 를 갈아 끼운다
 const D = { rooms: {} };
-let cur = '', parent = null, clock = null, meSaved = '';
+let cur = '', parent = null, clock = null, meSaved = '', saveT = 0, open = 0;   // open: 떠 있는 우리 창 수
+// 실리태번은 채팅을 옮길 때 저장하지 않는다. 창이 떠 있는 동안만 모아서 저장하고(채팅 파일을 통째로 쓴다), 그 밖에는 바로 저장한다
+const saveChatSoon = () => {
+    clearTimeout(saveT); const id = cur;
+    saveT = setTimeout(() => { saveT = 0; if (id && id === chatId()) ctx().saveMetadata(); }, open ? 1000 : 0);
+};
+// 다른 캐릭터 파일 이름으로 바뀌었으면 기록 속 이름표도 바꾼다 ("파일" · "파일::이름")
+const reId = (o, from, to) => JSON.parse(JSON.stringify(o).split(JSON.stringify(from).slice(0, -1)).join(JSON.stringify(to).slice(0, -1)));
 const loadChat = () => {
     cur = chatId(); parent = null; clock = null; D.rooms = {};
     if (!cur) return;
-    const md = ctx().chatMetadata, s = md[KEY];
-    if (!obj(s)) return;
+    const md = ctx().chatMetadata, solo = ctx().groupId ? '' : memberIds()[0] || '';
+    if (!obj(md[KEY])) return;
+    if (solo && md[KEY].char && md[KEY].char !== solo) md[KEY] = reId(md[KEY], md[KEY].char, solo);
+    const s = md[KEY];
     // 분기 · 체크포인트는 원래 채팅의 기록까지 통째로 베껴 온다. 그건 원래 방 몫으로 두고 이 방은 비워서, core 가 이어받을지 묻게 한다
-    if (s.owner && s.owner !== cur && md.main_chat === s.owner && obj(s.room)) md[KEY] = { owner: cur, parent: { id: s.owner, room: s.room }, clock: s.clock };
+    if (s.owner && s.owner !== cur && md.main_chat === s.owner && obj(s.room)) md[KEY] = { owner: cur, char: s.char, parent: { id: s.owner, room: s.room }, clock: s.clock };
     const now = md[KEY];
     now.owner = cur;   // 채팅 이름을 바꾼 경우
+    if (solo) now.char = solo;
     if (obj(now.room)) D.rooms[cur] = now.room;
     if (obj(now.parent) && obj(now.parent.room)) { parent = now.parent; D.rooms[parent.id] = parent.room; }
     if (typeof now.clock === 'number') clock = now.clock;
@@ -82,12 +92,12 @@ const loadChat = () => {
 const saveChatPart = () => {
     if (!cur || cur !== chatId()) return;
     const md = ctx().chatMetadata, s = obj(md[KEY]) ? md[KEY] : (md[KEY] = {});
-    s.owner = cur;
+    s.owner = cur; if (!ctx().groupId) s.char = memberIds()[0];
     if (D.rooms[cur]) s.room = D.rooms[cur]; else delete s.room;
     // 원래 방 기록은 양쪽 다 이어받고 나면 필요 없다
     if (parent && ['c', 'y'].every(k => !parent.room[k] || s.room?.[k])) { delete s.parent; }
     if (clock == null) delete s.clock; else s.clock = clock;
-    ctx().saveMetadataDebounced();
+    saveChatSoon();
 };
 const saveMe = () => {
     const n = JSON.stringify(D.me ?? null); if (n === meSaved) return;
@@ -163,12 +173,10 @@ const openPanel = id => {
         };
         body.append(bar); paint();
         const mo = new MutationObserver(paint); mo.observe(pane, { childList: true });
-        body.append(pane);
-        win = popup({ title: panels[id].title, body, onClose: () => { mo.disconnect(); win = null; } });
-        return;
+        body.stop = () => mo.disconnect();
     }
     body.append(pane);
-    win = popup({ title: panels[id].title, body, onClose: () => { win = null; } });
+    const me = win = popup({ title: panels[id].title, body, onClose: () => { body.stop?.(); if (win === me) win = null; } });   // 앞 창이 늦게 닫혀도 새 창을 잊지 않게
 };
 
 const addUi = () => {
@@ -220,10 +228,11 @@ const init = () => {
         ctx().setExtensionPrompt(KEY, '', 1, 0, false, 0);
         emit('chat:open', chatObj());
     });
+    eventSource.on(ev.CHARACTER_RENAMED_IN_PAST_CHAT, (msgs, from, to) => { const md = msgs.find(m => m.chat_metadata)?.chat_metadata; if (obj(md?.[KEY])) md[KEY] = reId(md[KEY], from, to); });
     eventSource.on(ev.MESSAGE_SENT, () => { gone = []; syncShadow(); });
     eventSource.on(ev.MESSAGE_DELETED, onDeleted);
     eventSource.on(ev.MESSAGE_RECEIVED, (i, type) => {
-        const m = ctx().chat[i]; if (!m || m.is_user || m.is_system || type === 'first_message') return;
+        const m = ctx().chat[i]; if (!m || m.is_user || m.is_system || type === 'first_message' || type === 'extension') return;   // extension: 그림 생성처럼 확장이 넣은 메시지
         const k = gone.findIndex(g => g.charId === charIdOf(m));
         if (k >= 0 && !m.dch_id) m.dch_id = gone.splice(k, 1)[0].id;
         const msg = view(m); syncShadow();

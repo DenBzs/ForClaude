@@ -1,4 +1,4 @@
-// 주기 · 최면 — 실리태번판의 알맹이. 드림랜드 확장 1.5.1 과 같고 안내 글 몇 줄만 다르다. 실리태번과 잇는 일은 index.js 가 한다
+// 주기 · 최면 — 실리태번판의 알맹이. 드림랜드 확장과 같고 안내 글 · 저장 간격만 다르다. AI 고르기는 index.js 의 확장 설정에 있다. 실리태번과 잇는 일은 index.js 가 한다
 // 깡폰(GGang910/kkang_phone)의 주기 앱 · 최면 앱을 드림랜드 대화방용으로 옮김. 대화방 서랍에 「주기」 · 「최면」 칸이 따로 나온다.
 // 기록은 대화방마다 확장 저장소에 남는다 (앱 데이터 · 드림 월드는 건드리지 않는다). 날짜는 그 방의 이야기 시계, 없으면 오늘.
 // 주기는 방마다 스토리 · 실제 모드를 고른다. 실제 기록은 한 벌을 모든 방이 같이 보고 날짜는 늘 현실 날짜다.
@@ -26,7 +26,7 @@ export function activate(api) {
       if (!saveErr) { saveErr = true; api.toast('주기 · 최면 기록을 저장하지 못했어요. 다음에 바꿀 때 다시 저장해요', 'err'); }
     });
   };
-  const save = () => { clearTimeout(saveT); saveT = setTimeout(flush, 600); };
+  const save = () => { clearTimeout(saveT); saveT = setTimeout(flush, 100); };
   const ready = (async () => {
     try {
       const v = await api.store.get('data');
@@ -666,7 +666,7 @@ export function activate(api) {
     try {
       const text = cleanOut(await api.ai.quick(sys, usr), name);
       if (gone) return;
-      if (room(chat.id)?.c !== c) return;   // 쓰는 동안 기록을 지웠으면 버린다
+      if (room(chat.id)?.c !== c) { api.toast('일기를 쓰는 동안 채팅이 바뀌어서 저장하지 못했어요', 'err'); return; }   // 쓰는 동안 채팅을 옮겼거나 기록을 지웠다
       if (!text) { api.toast('일기를 못 받았어요. 다시 눌러 주세요', 'err'); return; }
       c.diary.unshift({ id: uid(), d: str(t), who, k: k[0], sub: k[1], text, m }); c.diary = c.diary.slice(0, 30);
       api.toast('📔 ' + name + '의 일기');
